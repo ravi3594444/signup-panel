@@ -1,0 +1,202 @@
+/**
+ * Browser-level UI check: boots the server on an isolated port/data dir,
+ * walks through register → new order (demo) → order detail → orders → wallet →
+ * account, then logs in as admin and visits every admin view, capturing
+ * console/page errors and screenshots.
+ */
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 7898;
+const BASE = `http://127.0.0.1:${PORT}`;
+const DATA_DIR = path.join(os.tmpdir(), `signup-panel-ui-${Date.now()}`);
+const SHOT_DIR = path.join(os.tmpdir(), 'signup-panel-ui-shots');
+fs.mkdirSync(SHOT_DIR, { recursive: true });
+const ADMIN_PASSWORD = 'ui-admin-pass';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+const fails = [];
+function check(cond, label, extra = '') {
+  if (cond) console.log(`  ok   ${label}`);
+  else { fails.push(label); console.log(`  FAIL ${label} ${extra}`); }
+}
+async function waitFor(fn, ms, label) {
+  const t = Date.now();
+  while (Date.now() - t < ms) {
+    try { const v = await fn(); if (v) return v; } catch {}
+    await sleep(300);
+  }
+  throw new Error(`timeout: ${label}`);
+}
+
+const server = spawn(process.execPath, ['server.js'], {
+  cwd: ROOT,
+  env: { ...process.env, PORT: String(PORT), DATA_DIR, ADMIN_USERNAME: 'admin', ADMIN_PASSWORD, WORKER_CONCURRENCY: '2', MAX_QUANTITY: '10', HEADLESS: 'true', DECODO_USERNAME: '', DECODO_PASSWORD: '' },
+  stdio: ['ignore', 'pipe', 'pipe'],
+});
+let serverLog = '';
+server.stdout.on('data', (d) => { serverLog += d; });
+server.stderr.on('data', (d) => { serverLog += d; });
+
+let browser;
+try {
+  await waitFor(async () => (await fetch(BASE + '/api/health')).ok, 20000, 'server');
+
+  browser = await chromium.launch({ headless: true });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 950 } });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
+  page.on('dialog', (d) => d.accept());
+
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.waitForSelector('#authScreen:not(.hidden)');
+  check(true, 'auth screen shown for anonymous visitor');
+  await page.screenshot({ path: path.join(SHOT_DIR, '01-auth.png') });
+
+  // register
+  await page.click('#tabRegister');
+  await page.fill('#regUser', 'tester');
+  await page.fill('#regEmail', 'tester@example.com');
+  await page.fill('#regPass', 'tester123');
+  await page.click('#registerForm button[type=submit]');
+  await page.waitForSelector('#app:not(.hidden)');
+  await page.waitForSelector('#view-new:not(.hidden)');
+  check(true, 'registered and entered app');
+  check(await page.locator('#gameSelect option').count() >= 2, 'games populated in select');
+  check(await page.locator('#adminNav').evaluate((el) => el.classList.contains('hidden')), 'admin nav hidden for normal user');
+  await page.screenshot({ path: path.join(SHOT_DIR, '02-new-order.png') });
+
+  // create demo order via UI
+  await page.selectOption('#gameSelect', 'demo');
+  await sleep(150);
+  check(await page.locator('#priceDiffTag').innerText() === '₹1.00', 'price tag shows demo different price', await page.locator('#priceDiffTag').innerText());
+  check(!(await page.locator('#startBtn').isDisabled()), 'start button enabled (balance covers order)');
+  await page.fill('#inviteCode', 'DEMO123');
+  check((await page.locator('#sumInvite').innerText()) === 'DEMO123', 'summary reflects invite code');
+  await page.click('#qtyPlus');
+  check((await page.locator('#sumQty').innerText()) === '2', 'quantity stepper updates summary');
+  await page.click('#startBtn');
+  await page.waitForSelector('#view-order:not(.hidden)', { timeout: 15000 });
+  check(true, 'order detail view opened after start');
+  const final = await waitFor(async () => {
+    const txt = await page.locator('#odStatus').innerText();
+    return /completed|failed|cancelled/i.test(txt) ? txt : null;
+  }, 120000, 'order completion in UI');
+  check(/completed/i.test(final), 'demo order completed in UI', final);
+  const rowCount = await page.locator('#odResults tr').count();
+  check(rowCount === 2, 'two result rows rendered', String(rowCount));
+  const logLen = (await page.locator('#odLog').innerText()).length;
+  check(logLen > 20, 'live log rendered');
+  await page.screenshot({ path: path.join(SHOT_DIR, '03-order-detail.png'), fullPage: true });
+
+  // orders list
+  await page.click('#backToOrders');
+  await page.waitForSelector('#ordersList .order-row');
+  check(await page.locator('#ordersList .order-row').count() === 1, 'orders list shows the order');
+  await page.screenshot({ path: path.join(SHOT_DIR, '04-orders.png') });
+
+  // wallet
+  await page.click('.nav-item[data-view="wallet"]');
+  await page.waitForSelector('#view-wallet:not(.hidden)');
+  await sleep(500);
+  check((await page.locator('#walBal').innerText()).startsWith('₹'), 'wallet balance rendered');
+  await page.fill('#depAmount', '50');
+  await page.fill('#depRef', 'UTR99887766');
+  await page.click('#depositForm button[type=submit]');
+  await page.waitForSelector('#depTable tbody tr', { timeout: 8000 });
+  check(await page.locator('#depTable tbody tr').count() === 1, 'deposit request row rendered');
+  check(await page.locator('#txTable tbody tr').count() >= 2, 'transactions rendered', String(await page.locator('#txTable tbody tr').count()));
+  await page.screenshot({ path: path.join(SHOT_DIR, '05-wallet.png'), fullPage: true });
+
+  // account
+  await page.click('.nav-item[data-view="account"]');
+  await page.waitForSelector('#view-account:not(.hidden)');
+  await waitFor(async () => (await page.locator('#refCode').innerText()).length >= 4, 5000, 'referral code');
+  check((await page.locator('#accUsername').innerText()) === 'tester', 'account profile rendered');
+  await page.fill('#giftCode', 'NOPE');
+  await page.click('#giftForm button[type=submit]');
+  await sleep(500);
+  check(!(await page.locator('#giftError').evaluate((el) => el.classList.contains('hidden'))), 'invalid gift code shows error');
+  await page.screenshot({ path: path.join(SHOT_DIR, '06-account.png'), fullPage: true });
+
+  // logout → admin
+  await page.click('#logoutBtn');
+  await page.waitForSelector('#authScreen:not(.hidden)');
+  await page.fill('#loginUser', 'admin');
+  await page.fill('#loginPass', ADMIN_PASSWORD);
+  await page.click('#loginForm button[type=submit]');
+  await page.waitForSelector('#app:not(.hidden)');
+  check(!(await page.locator('#adminNav').evaluate((el) => el.classList.contains('hidden'))), 'admin nav visible for admin');
+
+  const views = ['admin-dashboard', 'admin-games', 'admin-orders', 'admin-users', 'admin-deposits', 'admin-gifts', 'admin-settings'];
+  for (const v of views) {
+    await page.evaluate((view) => { location.hash = `#${view}`; }, v);
+    await page.waitForSelector(`#view-${v === 'admin-orders' ? 'orders' : v}:not(.hidden)`, { timeout: 5000 });
+    await sleep(700);
+    await page.screenshot({ path: path.join(SHOT_DIR, `07-${v}.png`), fullPage: true });
+    check(true, `view ${v} renders`);
+  }
+  check(await page.locator('#usersTable tbody tr').count() >= 2, 'admin users table populated');
+  check(await page.locator('#gamesTable tbody tr').count() >= 2, 'admin games table populated');
+
+  // admin approve deposit
+  await page.evaluate(() => { location.hash = '#admin-deposits'; });
+  await page.waitForSelector('#adminDepTable [data-dep-approve]', { timeout: 5000 });
+  await page.click('#adminDepTable [data-dep-approve]');
+  await sleep(800);
+  check((await page.locator('#adminDepTable').innerText()).includes('Approved'), 'deposit approved from admin UI');
+
+  // admin: create gift code
+  await page.evaluate(() => { location.hash = '#admin-gifts'; });
+  await page.waitForSelector('#view-admin-gifts:not(.hidden)');
+  await page.fill('#gcAmount', '25');
+  await page.fill('#gcMax', '5');
+  await page.fill('#gcCode', 'UIGIFT25');
+  await page.click('#giftCreateForm button[type=submit]');
+  await waitFor(async () => (await page.locator('#giftTable').innerText()).includes('UIGIFT25'), 5000, 'gift code row');
+  check(true, 'gift code created from admin UI');
+
+  // admin edit game price via modal-less form
+  await page.evaluate(() => { location.hash = '#admin-games'; });
+  await page.waitForSelector('#view-admin-games:not(.hidden)');
+  await sleep(500);
+  await page.click('#gamesTable [data-game-edit="13l"]');
+  await page.fill('#gfPriceDiff', '2.5');
+  await page.click('#gfSubmit');
+  await sleep(700);
+  check((await page.locator('#gamesTable').innerText()).includes('₹2.50'), 'game price updated via admin form');
+
+  // admin settings save
+  await page.evaluate(() => { location.hash = '#admin-settings'; });
+  await page.waitForSelector('#view-admin-settings:not(.hidden)');
+  await sleep(500);
+  await page.fill('#stPayNote', 'Pay via UPI to demo@upi and submit UTR.');
+  await page.click('#settingsForm button[type=submit]');
+  await sleep(700);
+  check(await page.locator('#adminTxTable tbody tr').count() >= 3, 'admin transactions table populated');
+
+  // Expected noise: 401 from the initial anonymous /api/auth/me probe and a 404 from the deliberately bad gift code.
+  const unexpected = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|404)/.test(e));
+  console.log('\nconsole/page errors:', errors.length, `(unexpected: ${unexpected.length})`);
+  for (const e of errors.slice(0, 20)) console.log('  -', e);
+  if (unexpected.length) { fails.push('unexpected console errors'); for (const e of unexpected) console.log('  !!', e); }
+  console.log('screenshots in', SHOT_DIR);
+} catch (err) {
+  fails.push('exception');
+  console.error('UI CHECK ERROR:', err.message);
+  console.error('--- server log tail ---\n' + serverLog.slice(-2500));
+} finally {
+  try { await browser?.close(); } catch {}
+  try { server.kill(); } catch {}
+  await sleep(300);
+  try { fs.rmSync(DATA_DIR, { recursive: true, force: true }); } catch {}
+}
+console.log(fails.length ? `\n${fails.length} UI CHECK(S) FAILED: ${fails.join(', ')}` : '\nALL UI CHECKS PASSED');
+process.exit(fails.length ? 1 : 0);

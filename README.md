@@ -1,0 +1,191 @@
+---
+title: SignupPanel
+emoji: ⚡
+colorFrom: red
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
+# SignupPanel — Zenvix-style residential signup automation panel
+
+A full, self-hosted signup panel in the spirit of *Zenvix Pannel*: user accounts, wallet with per-signup pricing, bulk orders (invite code, IP mode, speed, quantity), live progress with random 10-digit phone numbers + random passwords, downloadable TXT results, automatic refunds for failed signups, deposits, gift codes, referrals, and a complete admin area — all packaged as one Docker image ready for a Hugging Face Space (port `7860`).
+
+Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanilla JS SPA**. Data lives in a single JSON file (`data/db.json`), written atomically with a short debounce.
+
+---
+
+## Features
+
+### User side
+- **Auth** — register / login / logout, scrypt-hashed passwords, HttpOnly cookie sessions (30 days), change password, referral codes (`/?ref=CODE` prefills signup), optional welcome bonus.
+- **New Order** — pick an enabled service (grouped by category), enter the invite code, choose IP preference (**different IP per signup** or **same IP for all**), speed (**slow / medium / fast**), quantity 1–100 with quick buttons, live summary (unit price, total, wallet balance, ETA, proxy status). Orders are protected by an `idempotency_key`.
+- **Live Order screen** — status pill, progress bar, counters (total / done / success / failed / OTP required / pending / charged / refunded / success rate), results table (phone, password, invite, UID/nickname, IP, status, detail, screenshot link, duration, copy buttons), live log, cancel, **Download TXT**.
+- **Wallet** — balance, mini summary, deposit request form (UPI / bank / USDT + UTR reference; admin approves or rejects), deposit history, full transactions ledger.
+- **Account** — profile, password change, referral stats + link, redeem gift codes.
+
+### Admin side (role = `admin`)
+- **Dashboard** — users, orders total/today, success/failed counts and rate, revenue (net of refunds), wallet liability, pending deposits, active orders, recent orders, per-game performance.
+- **Games & Pricing** — add/edit/delete services: name, category, target URL, signup URL, adapter (`browser` generic or `13l` direct API), price for different IP and same IP (per signup, in ₹), invite required, enabled, notes. Built-in services can only be disabled, not deleted.
+- **All Orders** — every order across users, live.
+- **Users** — search, credit/debit wallet (ledger entry), toggle role, disable/enable (cannot demote/disable yourself).
+- **Deposits** — approve (credits wallet, records ledger entry) or reject with reason.
+- **Gift Codes** — create codes (amount, max claims, custom or generated code), view claims, delete.
+- **Settings** — welcome bonus, referral bonus, minimum deposit, payment instructions shown on the Wallet page, registrations open/closed; integrations status; latest transactions.
+
+### Billing & refunds
+- Placing an order debits `unit_price × quantity` from the wallet (`order_charge`).
+- When the order is finalized, the customer pays only for confirmed accounts: `refund = total − success × unit_price` is credited back automatically (`order_refund`).
+- Orders interrupted by a server restart are closed on boot and unconfirmed signups refunded.
+- Cancelling stops launching new signups; jobs already running finish (and are billed if successful), the rest are refunded.
+
+### Worker pipeline
+- Each signup gets a random 10-digit Indian mobile number (`6–9` first digit) and a random password.
+- **Proxy**: residential gateway (ScrapeOps or Decodo — whichever is configured; Decodo wins if both are) with one sticky session per signup (`different`) or one shared session per order (`same`), optional country targeting (default `in`). ScrapeOps uses `residential-proxy.scrapeops.io:8181` with `scrapeops.country=<cc>.sticky_session=<n>.session_timeout=<min>` usernames; Decodo uses `user-…-session-…-sessionduration-…`. Without credentials it runs directly (fine for testing).
+- **Adapters**:
+  - `13l` — **direct API adapter** for 13l.bet: reverse-engineered signed requests (`MD5` of key-sorted payload), captcha API, local puzzle solving (gradient + luminance NCC over all horizontal shifts), synthesized human pointer track, register, JWT decode for UID/nickname. Retries on slider rejection with a fresh captcha and on "already registered" with a fresh number; falls back to the browser worker on network/captcha trouble. Live-tested: registers in ~1–2 s.
+  - `browser` — generic stealth Chromium worker: fills phone/password/confirm/invite fields, handles simple sliders (drag-to-end), hold-and-slide puzzle sliders, optional 2Captcha fallback, clicks register, classifies the outcome (`success`, `otp_required`, `failed`), saves a screenshot to `/shots`. Also used as fallback for `13l`.
+- **Queue**: global concurrency (`WORKER_CONCURRENCY`), per-order pacing between signups based on speed (slow 16–32 s, medium 7–16 s, fast 2.5–6.5 s), fair slot rotation across orders.
+
+### Built-in demo target
+`/demo` is a local fake signup site served by the same app (phone + password + invite `DEMO123` + "Slide to verify" slider) — useful to exercise the whole pipeline end-to-end without external traffic. URL is `https://<your-space>/demo`; the seeded service points at `/demo` and resolves it against the local port.
+
+### Seeded data
+- Admin account from `ADMIN_USERNAME` / `ADMIN_PASSWORD` (default `admin` / `admin123` — **change it**).
+- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) and **13L** (direct adapter, ₹2.00 / ₹1.50, invite required e.g. `123456`).
+- Settings: ₹10 welcome bonus, ₹5 referral bonus, ₹10 minimum deposit.
+
+---
+
+## Quick start (local)
+
+```bash
+npm install
+npx playwright install chromium      # skip if you only use the 13l direct adapter
+cp .env.example .env                 # then edit ADMIN_PASSWORD etc.
+npm start                            # → http://localhost:7860
+```
+
+Sign in as the bootstrap admin, disable/adjust seed services or add your own, then register a normal user (or use the admin account directly for testing). A fresh user gets the welcome bonus, which is enough to run demo orders.
+
+Useful scripts:
+
+```bash
+npm test                             # API end-to-end smoke test (auth, wallet, demo order + refund, deposits, gifts, admin)
+node test/ui-check.mjs               # Playwright UI walkthrough with screenshots
+node test/live-13l.mjs 123456        # one live 13l.bet registration through the direct adapter (direct connection)
+node test/live-13l-proxy.mjs 123456  # same, but through the configured residential proxy (ScrapeOps/Decodo)
+LIVE_13L=1 node test/smoke.mjs       # smoke test + a live 13l order (Windows: set LIVE_13L=1 && node test/smoke.mjs)
+```
+
+The smoke test spawns its own server on port `7899` with a throwaway `DATA_DIR`.
+
+---
+
+## Deploy to Hugging Face Spaces
+
+1. Create a new **Docker** Space (blank).
+2. Push this folder to the Space repo (the `Dockerfile` is at the root, exposes `7860`, listens on `0.0.0.0`).
+3. In **Settings → Variables and secrets**, add secrets:
+   - `ADMIN_USERNAME`, `ADMIN_PASSWORD` (required before first boot)
+   - `PROXY_ENABLED` (`true` by default; set `false` to run direct while keeping the proxy credentials saved)
+   - `SCRAPEOPS_API_KEY` (residential proxy aggregator) **or** `DECODO_USERNAME` + `DECODO_PASSWORD`
+   - `SCRAPEOPS_COUNTRY` / `DECODO_COUNTRY` (default `in`), `*_SESSION_MINUTES` (default `10`)
+   - `TWOCAPTCHA_API_KEY` (optional)
+   - `WORKER_CONCURRENCY` (default `2`), `MAX_QUANTITY` (default `100`)
+4. For persistence across rebuilds attach **Persistent Storage** to the Space (mounted at `/data`, which is `DATA_DIR` in the image). Without it the JSON store resets on every rebuild/restart.
+5. Rebuild/restart the Space and open `https://<user>-<space>.hf.space`.
+
+> Free CPU Spaces sleep when idle; orders only run while the Space is awake. Browser workers are heavier than the direct `13l` adapter — keep `WORKER_CONCURRENCY` low (2) on free hardware.
+
+### Frontend on Vercel (optional split deployment)
+
+The SPA in `public/` can also be served from Vercel while the backend + worker stay on the Hugging Face Space. `vercel.json` serves `public/` as static files and reverse-proxies `/api/*` and `/shots/*` to `https://ravi35-signup-panel.hf.space` (cookies and downloads keep working because the browser only talks to the Vercel domain).
+
+1. Import the GitHub repo at <https://vercel.com/new> (Framework Preset: **Other**, no build command needed — `vercel.json` sets `outputDirectory: "public"`).
+2. If your Space URL is different, edit the two `destination` URLs in `vercel.json`.
+3. If your Vercel account is connected to the repo, every push deploys the frontend automatically.
+
+### Docker locally
+
+```bash
+docker build -t signup-panel .
+docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECODO_PASSWORD=... -v signup-data:/data signup-panel
+```
+
+---
+
+## Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `7860` | HTTP port |
+| `DATA_DIR` | `./data` (`/data` in Docker) | `db.json` and `shots/` |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin123` | Bootstrap admin created on first boot (only when no admin exists) |
+| `WORKER_CONCURRENCY` | `2` | Parallel signups (1–6) |
+| `MAX_QUANTITY` | `100` | Max quantity per order (1–200) |
+| `HEADLESS` | `true` | Browser worker visibility |
+| `PROXY_ENABLED` | `true` | Set `false` to bypass proxies and connect directly without deleting credentials |
+| `SCRAPEOPS_API_KEY` | — | ScrapeOps residential proxy aggregator (password of proxy `residential-proxy.scrapeops.io:8181`) |
+| `SCRAPEOPS_COUNTRY` / `SCRAPEOPS_SESSION_MINUTES` | `in` / `10` | ScrapeOps geotargeting + sticky session timeout |
+| `DECODO_HOST` / `DECODO_PORT` | `gate.decodo.com` / `7000` | Residential gateway |
+| `DECODO_USERNAME` / `DECODO_PASSWORD` | — | Empty = direct connections |
+| `DECODO_COUNTRY` | `in` | Sticky exit country (empty = any) |
+| `DECODO_SESSION_MINUTES` | `10` | Sticky session duration |
+| `TWOCAPTCHA_API_KEY` | — | Optional captcha fallback for the browser worker |
+
+Decodo username format built by `lib/proxy.js`: `user-<user>-country-<cc>-session-<id>-sessionduration-<min>` (country/session parts omitted when unset).
+
+---
+
+## Project layout
+
+```
+server.js                  Express app: auth, user, admin APIs, static, SPA
+lib/
+  config.js                env parsing
+  store.js                 JSON DB load/save/migration, seeds, settings
+  password.js              scrypt hashing, ids, codes
+  auth.js                  cookie sessions, requireAuth/requireAdmin
+  wallet.js                adjustBalance + transactions ledger
+  queue.js                 order queue, billing/refunds, recover on boot
+  proxy.js                 residential proxy builder/summary (ScrapeOps / Decodo)
+  human.js                 random phone/password/hex, sleep/rand helpers
+  stealth.js               stealth Chromium context/init script
+  captcha.js               puzzle solver (NCC gradient+luminance), simple slider, 2Captcha
+  browser.js               shared Chromium instance
+  signupWorker.js          generic browser worker
+  adapters/thirteenl.js    13l.bet direct API adapter
+  demo.js                  /demo fake signup target
+  db.json                  (runtime) users, sessions, games, orders, deposits, gift_codes, transactions, settings
+public/                    SPA (index.html, styles.css, app.js)
+test/                      smoke, ui-check, live-13l + reverse-engineering probes
+```
+
+---
+
+## API overview
+
+Public: `GET /api/health`, `GET /api/config`, `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`.
+
+User (cookie session): `GET /api/auth/me`, `POST /api/auth/password`, `GET /api/games`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel`, `GET /api/orders/:id/download`, `GET /api/wallet`, `POST /api/wallet/deposit`, `GET /api/referrals`, `POST /api/gift/redeem`.
+
+Admin: `GET /api/admin/stats`, `GET|POST /api/admin/games`, `PUT|DELETE /api/admin/games/:id`, `GET /api/admin/users`, `POST /api/admin/users/:id/credit|role|toggle`, `GET /api/admin/deposits`, `POST /api/admin/deposits/:id/approve|reject`, `GET|POST /api/admin/gift-codes`, `DELETE /api/admin/gift-codes/:id`, `GET /api/admin/transactions`, `GET|PUT /api/admin/settings`.
+
+Money is stored in **paise** (integers). `orders?all=1` returns every order for admins and stays scoped to the caller otherwise.
+
+---
+
+## Adding a new service
+
+- **Generic site**: Admin → Games & Pricing → Add service, set URL, optional direct signup URL, adapter `browser`, prices, invite requirement, notes. The worker fills common phone/password/confirm/invite inputs (English + Persian labels), tries sliders/puzzle captchas, submits, and classifies the result from page text/URL.
+- **Direct API site**: mirror `lib/adapters/thirteenl.js` (request signing, captcha fetch + `computePuzzleShift`, register call, JWT/JSON parse), register it in `lib/queue.js` (`runAdapterForOrder`) and add the adapter id to the admin game form/server validation. Direct adapters are 10–20× faster and far more reliable than browser automation.
+
+## Known limitations
+
+- Generic browser worker is heuristic: sites with unusual forms, OTP screens (classified `otp_required`, not billed and refunded automatically), or aggressive bot checks may need a dedicated per-site adapter.
+- No real email/SMS OTP handling yet.
+- Deposits are manual (UPI/bank/USDT + UTR, admin approves); no payment gateway.
+- JSON store is single-process (fine for one Space instance); attach persistent storage to survive rebuilds.
+- 13L's invitation code must be valid for the account to be useful; any code accepted by the API is passed through.

@@ -1,0 +1,1127 @@
+/* SignupPanel SPA — auth, orders, wallet, referrals, admin */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (paise) => '₹' + (Math.round(Number(paise) || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const moneySigned = (paise) => (Number(paise) > 0 ? '+' : '') + money(paise);
+const fmtDate = (iso) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
+const titleCase = (s) => String(s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+const state = {
+  me: null,
+  config: null,
+  games: [],
+  selectedGameId: null,
+  ipMode: 'different',
+  speed: 'medium',
+  ordersScope: 'mine',
+  currentOrderId: null,
+  currentOrder: null,
+  pollTimer: null,
+  ordersPollTimer: null,
+  idemKey: null,
+  lastFinalStatus: null,
+};
+
+/* ------------------------------------------------------------------ */
+/* HTTP                                                                */
+/* ------------------------------------------------------------------ */
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  if (!res.ok) {
+    const err = new Error(json?.error || `Request failed (HTTP ${res.status})`);
+    err.status = res.status;
+    err.data = json;
+    if (res.status === 401 && json?.login_required && !path.startsWith('/api/auth/')) {
+      showAuth();
+    }
+    throw err;
+  }
+  return json;
+}
+
+/* ------------------------------------------------------------------ */
+/* UI helpers                                                          */
+/* ------------------------------------------------------------------ */
+
+function toast(msg, type = '') {
+  const host = $('#toastHost');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  host.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(-6px)'; el.style.transition = 'all .25s'; }, 3200);
+  setTimeout(() => el.remove(), 3600);
+}
+
+function showError(el, msg) {
+  if (!el) return;
+  if (msg) { el.textContent = msg; el.classList.remove('hidden'); }
+  else { el.textContent = ''; el.classList.add('hidden'); }
+}
+
+function openModal({ title, body, confirmLabel = 'Confirm', onConfirm }) {
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = body;
+  $('#modalConfirm').textContent = confirmLabel;
+  showError($('#modalError'), '');
+  $('#modalHost').classList.remove('hidden');
+  const submit = async (e) => {
+    e.preventDefault();
+    showError($('#modalError'), '');
+    $('#modalConfirm').disabled = true;
+    try {
+      const ok = await onConfirm();
+      if (ok !== false) $('#modalHost').classList.add('hidden');
+    } catch (err) {
+      showError($('#modalError'), err.message);
+    } finally {
+      $('#modalConfirm').disabled = false;
+    }
+  };
+  $('#modalForm').onsubmit = submit;
+}
+function closeModal() { $('#modalHost').classList.add('hidden'); $('#modalForm').onsubmit = null; }
+
+/* ------------------------------------------------------------------ */
+/* Auth screen                                                         */
+/* ------------------------------------------------------------------ */
+
+function showAuth() {
+  stopPolling();
+  $('#app').classList.add('hidden');
+  $('#authScreen').classList.remove('hidden');
+  switchAuthTab('login');
+  api('/api/config').then((cfg) => {
+    const note = $('#regBonusNote');
+    if (cfg.registrations_open === false) {
+      note.textContent = 'New registrations are currently closed by the admin.';
+      $('#registerForm').querySelector('button[type=submit]').disabled = true;
+    } else {
+      $('#registerForm').querySelector('button[type=submit]').disabled = false;
+      note.textContent = cfg.signup_bonus_paise > 0
+        ? `New accounts get a ${money(cfg.signup_bonus_paise)} welcome bonus in their wallet.`
+        : 'Create your account to start placing orders.';
+    }
+  }).catch(() => {});
+}
+
+function switchAuthTab(tab) {
+  const login = tab === 'login';
+  $('#tabLogin').classList.toggle('active', login);
+  $('#tabRegister').classList.toggle('active', !login);
+  $('#loginForm').classList.toggle('hidden', !login);
+  $('#registerForm').classList.toggle('hidden', login);
+  showError($('#loginError'), '');
+  showError($('#regError'), '');
+}
+
+$('#tabLogin').addEventListener('click', () => switchAuthTab('login'));
+$('#tabRegister').addEventListener('click', () => switchAuthTab('register'));
+
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#loginError'), '');
+  const btn = e.submitter || $('#loginForm button[type=submit]');
+  btn.disabled = true;
+  try {
+    await api('/api/auth/login', { method: 'POST', body: { username: $('#loginUser').value.trim(), password: $('#loginPass').value } });
+    $('#loginPass').value = '';
+    await boot();
+  } catch (err) {
+    showError($('#loginError'), err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#regError'), '');
+  const btn = e.submitter || $('#registerForm button[type=submit]');
+  btn.disabled = true;
+  try {
+    await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        username: $('#regUser').value.trim(),
+        email: $('#regEmail').value.trim(),
+        password: $('#regPass').value,
+        referral_code: $('#regRef').value.trim(),
+      },
+    });
+    $('#regPass').value = '';
+    toast('Account created — welcome!', 'ok');
+    await boot();
+  } catch (err) {
+    showError($('#regError'), err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#logoutBtn').addEventListener('click', async () => {
+  try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch {}
+  state.me = null;
+  showAuth();
+});
+
+/* ------------------------------------------------------------------ */
+/* Boot + navigation                                                   */
+/* ------------------------------------------------------------------ */
+
+const VIEW_META = {
+  'new': ['New Order', 'Create bulk accounts on any supported service'],
+  'orders': ['My Orders', 'Track live progress and download results'],
+  'order': ['Order details', 'Live progress, results and logs'],
+  'wallet': ['Wallet', 'Balance, deposits and transaction history'],
+  'account': ['Account', 'Profile, password, referrals and gift codes'],
+  'admin-dashboard': ['Admin Dashboard', 'Platform overview'],
+  'admin-games': ['Games & Pricing', 'Add or edit services, adapters and per-signup prices'],
+  'admin-orders': ['All Orders', 'Every order placed on the platform'],
+  'admin-users': ['Users', 'Manage accounts, balances and roles'],
+  'admin-deposits': ['Deposits', 'Approve or reject wallet top-up requests'],
+  'admin-gifts': ['Gift Codes', 'Create and manage redeemable wallet codes'],
+  'admin-settings': ['Settings', 'Bonuses, deposits, integrations and ledger'],
+};
+
+const ORDER_TIMERS = new Map();
+
+function stopPolling() {
+  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+  if (state.ordersPollTimer) { clearInterval(state.ordersPollTimer); state.ordersPollTimer = null; }
+}
+
+async function boot() {
+  const data = await api('/api/auth/me');
+  state.me = data.user;
+  state.config = await api('/api/config');
+  $('#authScreen').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  renderUserChip();
+  $('#adminNav').classList.toggle('hidden', state.me.role !== 'admin');
+  await loadGames();
+  const initial = parseHash() || 'new';
+  navigate(initial, true);
+}
+
+function renderUserChip() {
+  const u = state.me;
+  if (!u) return;
+  $('#userAvatar').textContent = (u.username || '?').slice(0, 1).toUpperCase();
+  $('#userChipName').textContent = u.username;
+  $('#userChipBal').textContent = money(u.balance_paise);
+  $('#balanceChip').textContent = money(u.balance_paise);
+  const cfg = state.config || {};
+  const proxy = cfg.proxy || {};
+  const proxyLabel = proxy.label || 'Residential';
+  $('#proxyBadge').textContent = proxy.configured ? `Proxy: ${proxyLabel}${proxy.country ? ' · ' + proxy.country.toUpperCase() : ''} · on` : 'Proxy: direct (not configured)';
+  const badges = [];
+  badges.push(`<div class="side-badge"><span><span class="dot ${proxy.configured ? 'on' : ''}"></span>Proxy</span><b>${proxy.configured ? esc(proxyLabel) : 'Direct'}</b></div>`);
+  badges.push(`<div class="side-badge"><span><span class="dot ${cfg.two_captcha ? 'on' : ''}"></span>2Captcha</span><b>${cfg.two_captcha ? 'On' : 'Off'}</b></div>`);
+  badges.push(`<div class="side-badge"><span><span class="dot on"></span>Workers</span><b>${cfg.concurrency || 2} parallel</b></div>`);
+  $('#sideBadges').innerHTML = badges.join('');
+}
+
+async function refreshMe() {
+  try {
+    const data = await api('/api/auth/me');
+    state.me = data.user;
+    renderUserChip();
+    updateSummary();
+  } catch {}
+}
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '');
+  if (!h) return null;
+  if (h.startsWith('order/')) return h;
+  return h;
+}
+
+async function navigate(view, skipHash) {
+  const adminViews = Object.keys(VIEW_META).filter((v) => v.startsWith('admin-'));
+  if (adminViews.includes(view) && state.me?.role !== 'admin') view = 'new';
+  state.currentOrderId = null;
+  stopPolling();
+  for (const t of ORDER_TIMERS.values()) clearInterval(t);
+  ORDER_TIMERS.clear();
+
+  $$('.view').forEach((v) => v.classList.add('hidden'));
+  const known = VIEW_META[view] ? view : 'new';
+  if (view !== known) view = known;
+  // "All Orders" reuses the shared orders section with the scope set to "all".
+  const sectionId = view === 'admin-orders' ? 'orders' : view;
+  const section = $(`#view-${sectionId}`);
+  if (section) section.classList.remove('hidden');
+
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view || (view === 'order' && b.dataset.view === (state.ordersScope === 'all' ? 'admin-orders' : 'orders'))));
+  const meta = VIEW_META[view] || VIEW_META.new;
+  $('#viewTitle').textContent = meta[0];
+  $('#viewSub').textContent = meta[1];
+  if (!skipHash) {
+    const targetHash = `#${view}`;
+    if (location.hash !== targetHash) history.replaceState(null, '', targetHash);
+  }
+
+  if (view === 'new') renderNewOrder();
+  else if (view === 'orders' || view === 'admin-orders') {
+    state.ordersScope = view === 'admin-orders' ? 'all' : 'mine';
+    renderOrdersView();
+  } else if (view === 'wallet') loadWallet();
+  else if (view === 'account') loadAccount();
+  else if (view === 'admin-dashboard') loadAdminDashboard();
+  else if (view === 'admin-games') loadAdminGames();
+  else if (view === 'admin-users') loadAdminUsers();
+  else if (view === 'admin-deposits') loadAdminDeposits();
+  else if (view === 'admin-gifts') loadAdminGifts();
+  else if (view === 'admin-settings') loadAdminSettings();
+}
+
+window.addEventListener('hashchange', () => {
+  if (!state.me) return;
+  const h = parseHash() || 'new';
+  if (h.startsWith('order/')) openOrder(h.slice(6));
+  else navigate(h, true);
+});
+
+$$('.nav-item').forEach((btn) => btn.addEventListener('click', () => {
+  location.hash = `#${btn.dataset.view}`;
+}));
+
+document.addEventListener('click', (e) => {
+  const goto = e.target.closest('[data-goto]');
+  if (goto) { location.hash = `#${goto.dataset.goto}`; }
+  const copy = e.target.closest('[data-copy]');
+  if (copy) {
+    const val = copy.dataset.copy || '';
+    navigator.clipboard?.writeText(val).then(() => toast('Copied', 'ok')).catch(() => toast('Copy failed', 'err'));
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* New order                                                           */
+/* ------------------------------------------------------------------ */
+
+let gameCatalog = [];
+
+async function loadGames() {
+  const data = await api('/api/games');
+  gameCatalog = data.games || [];
+  populateGameSelect();
+}
+
+function populateGameSelect() {
+  const sel = $('#gameSelect');
+  const prev = state.selectedGameId;
+  sel.innerHTML = '';
+  const groups = new Map();
+  for (const g of gameCatalog) {
+    const cat = g.category || 'General';
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(g);
+  }
+  for (const [cat, list] of groups) {
+    const og = document.createElement('optgroup');
+    og.label = cat;
+    for (const g of list) {
+      const opt = document.createElement('option');
+      opt.value = g.id;
+      opt.textContent = `${g.name} — ${money(g.price_different_paise)} / signup`;
+      og.appendChild(opt);
+    }
+    sel.appendChild(og);
+  }
+  if (!gameCatalog.length) {
+    state.selectedGameId = null;
+    sel.innerHTML = '<option value="">No services available</option>';
+  } else {
+    state.selectedGameId = gameCatalog.some((g) => g.id === prev) ? prev : gameCatalog[0].id;
+    sel.value = state.selectedGameId;
+  }
+  updateSummary();
+}
+
+function selectedGame() {
+  return gameCatalog.find((g) => g.id === state.selectedGameId) || null;
+}
+
+function renderNewOrder() {
+  populateGameSelect();
+  updateSummary();
+}
+
+function estimateEta(qty, speed) {
+  const perUnit = { fast: 10, medium: 24, slow: 48 }[speed] || 24;
+  const parallel = Math.max(1, state.config?.concurrency || 2);
+  const secs = Math.ceil(Math.max(1, qty) / parallel) * perUnit;
+  if (secs < 60) return `~${secs}s`;
+  return `~${Math.floor(secs / 60)}m ${secs % 60}s`;
+}
+
+function updateSummary() {
+  const game = selectedGame();
+  const qty = Math.max(1, Math.min(state.config?.max_quantity || 100, Math.floor(Number($('#quantity')?.value) || 1)));
+  const ipMode = state.ipMode;
+  const unit = game ? (ipMode === 'same' ? game.price_same_paise : game.price_different_paise) : 0;
+  const total = unit * qty;
+
+  $('#gameNotes').textContent = game ? (game.notes || '') : '';
+  $('#inviteOpt').textContent = game?.invite_required ? '(required for this service)' : '(optional)';
+  $('#priceDiffTag').textContent = game ? money(game.price_different_paise) : '';
+  $('#priceSameTag').textContent = game ? money(game.price_same_paise) : '';
+  $('#sumTarget').textContent = game ? game.name : '—';
+  $('#sumInvite').textContent = $('#inviteCode').value.trim() || (game?.invite_required ? 'Required' : 'Not required');
+  $('#sumIp').textContent = ipMode === 'same' ? 'Same IP for all' : 'Different IP each signup';
+  $('#sumUnit').textContent = money(unit);
+  $('#sumQty').textContent = String(qty);
+  $('#sumTotal').textContent = money(total);
+  const bal = state.me?.balance_paise || 0;
+  $('#sumBal').textContent = money(bal);
+  $('#sumSpeed').textContent = titleCase(state.speed);
+  $('#sumEta').textContent = estimateEta(qty, state.speed);
+  $('#sumProxy').textContent = state.config?.proxy?.configured ? `${state.config.proxy.label || 'Residential'} residential${state.config.proxy.country ? ' · ' + state.config.proxy.country.toUpperCase() : ''}` : 'Direct (proxy not configured)';
+  $('#speedHint').textContent = `Delays between signups: ${ { slow: '16–32s', medium: '7–16s', fast: '2.5–6.5s' }[state.speed] }. Accounts are created in parallel up to ${state.config?.concurrency || 2} at a time.`;
+  $('#qtyHint').textContent = `Signups run ${state.config?.concurrency || 2} at a time. Each account gets a random 10-digit mobile number and a random password.`;
+
+  const affordable = total <= bal && !!game;
+  $('#sumStatus').textContent = !game ? 'No service' : affordable ? 'Ready' : 'Low balance';
+  $('#sumStatus').className = `pill ${affordable ? 'success' : 'neutral'}`;
+  $('#startBtn').disabled = !game || !affordable;
+  $('#sumNote').textContent = !game
+    ? 'No enabled services are available right now.'
+    : affordable
+      ? 'Failed signups are refunded to your wallet automatically. Nothing runs until you click “Start order”.'
+      : `You need ${money(total - bal)} more in your wallet. Add funds on the Wallet page or redeem a gift code.`;
+}
+
+$('#gameSelect').addEventListener('change', (e) => { state.selectedGameId = e.target.value; state.idemKey = null; updateSummary(); });
+$('#inviteCode').addEventListener('input', () => updateSummary());
+$('#ipChoices').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-ip]');
+  if (!btn) return;
+  state.ipMode = btn.dataset.ip;
+  $$('#ipChoices .choice').forEach((b) => b.classList.toggle('active', b === btn));
+  updateSummary();
+});
+$('#speedChoices').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-speed]');
+  if (!btn) return;
+  state.speed = btn.dataset.speed;
+  $$('#speedChoices .seg').forEach((b) => b.classList.toggle('active', b === btn));
+  updateSummary();
+});
+$('#qtyMinus').addEventListener('click', () => { const q = $('#quantity'); q.value = String(Math.max(1, (Number(q.value) || 1) - 1)); state.idemKey = null; updateSummary(); });
+$('#qtyPlus').addEventListener('click', () => { const q = $('#quantity'); q.value = String(Math.min(state.config?.max_quantity || 100, (Number(q.value) || 1) + 1)); state.idemKey = null; updateSummary(); });
+$('#quantity').addEventListener('input', () => { state.idemKey = null; updateSummary(); });
+$('#quantity').addEventListener('blur', () => {
+  const q = $('#quantity');
+  const max = state.config?.max_quantity || 100;
+  q.value = String(Math.max(1, Math.min(max, Math.floor(Number(q.value) || 1))));
+  updateSummary();
+});
+$('#qtyQuick').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-qty]');
+  if (!btn) return;
+  $('#quantity').value = btn.dataset.qty;
+  state.idemKey = null;
+  updateSummary();
+});
+
+$('#startBtn').addEventListener('click', async () => {
+  const game = selectedGame();
+  if (!game) return toast('Select a service first.', 'err');
+  const qty = Math.floor(Number($('#quantity').value) || 1);
+  const invite = $('#inviteCode').value.trim();
+  if (game.invite_required && !invite) return toast(`An invitation code is required for ${game.name}.`, 'err');
+  if (!state.idemKey) state.idemKey = crypto.randomUUID();
+  const btn = $('#startBtn');
+  btn.disabled = true;
+  try {
+    const data = await api('/api/orders', {
+      method: 'POST',
+      body: {
+        game_id: game.id,
+        invite_code: invite,
+        ip_mode: state.ipMode,
+        speed: state.speed,
+        quantity: qty,
+        idempotency_key: state.idemKey,
+      },
+    });
+    state.idemKey = null;
+    await refreshMe();
+    toast(`Order ${data.order.reference} created`, 'ok');
+    location.hash = `#order/${data.order.id}`;
+  } catch (err) {
+    if (err.status >= 400 && err.status < 500) state.idemKey = null;
+    toast(err.message, 'err');
+    refreshMe();
+  } finally {
+    updateSummary();
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Orders list                                                         */
+/* ------------------------------------------------------------------ */
+
+function renderOrdersView() {
+  const isAdmin = state.me?.role === 'admin';
+  $('#ordersTitle').textContent = state.ordersScope === 'all' ? 'All orders' : 'My orders';
+  const tabs = $('#ordersScopeTabs');
+  tabs.classList.toggle('hidden', !isAdmin);
+  $$('#ordersScopeTabs button').forEach((b) => b.classList.toggle('active', b.dataset.scope === state.ordersScope));
+  loadOrders();
+  if (state.ordersPollTimer) clearInterval(state.ordersPollTimer);
+  state.ordersPollTimer = setInterval(() => {
+    if (!$('#view-orders').classList.contains('hidden') || !$('#view-admin-orders').classList.contains('hidden')) loadOrders();
+  }, 3000);
+}
+
+$$('#ordersScopeTabs button').forEach((b) => b.addEventListener('click', () => {
+  state.ordersScope = b.dataset.scope;
+  renderOrdersView();
+}));
+$('#refreshOrders').addEventListener('click', loadOrders);
+
+async function loadOrders() {
+  try {
+    const data = await api(`/api/orders${state.ordersScope === 'all' ? '?all=1' : ''}`);
+    renderOrdersList(data.orders || []);
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+function statusPill(status) {
+  const cls = ['queued', 'running', 'completed', 'failed', 'cancelled', 'otp_required'].includes(status) ? status : 'neutral';
+  return `<span class="pill ${cls}">${esc(titleCase(status))}</span>`;
+}
+
+function renderOrdersList(orders) {
+  const host = $('#ordersList');
+  if (!orders.length) {
+    host.innerHTML = '<div class="empty">No orders yet. Create one from the New Order page.</div>';
+    return;
+  }
+  host.innerHTML = orders.map((o) => {
+    const s = o.summary || {};
+    const showUser = state.ordersScope === 'all';
+    return `
+      <div class="order-row" data-order="${esc(o.id)}" style="cursor:pointer">
+        <div style="min-width:0">
+          <div class="oname">${esc(o.target_name)} <span class="sub" style="font-weight:400">· ${esc(o.reference || '')}</span>${showUser ? ` <span class="sub" style="font-weight:400">· by ${esc(o.username || '—')}</span>` : ''}</div>
+          <div class="ourl">${esc(o.target_url || '')} · ${esc(o.ip_mode === 'same' ? 'Same IP' : 'Different IP')} · ${esc(titleCase(o.speed))} · ${esc(o.quantity)} pcs · ${fmtDate(o.created_at)}</div>
+        </div>
+        <div class="ocount"><b>${s.success ?? 0}</b> ok · <i>${s.failed ?? 0}</i> fail${s.otp_required ? ` · <span style="color:var(--amber)">${s.otp_required}</span> otp` : ''}</div>
+        <div class="ocount">${money(o.total_paise || 0)}${o.refunded_paise ? `<span class="sub"> · refunded ${money(o.refunded_paise)}</span>` : ''}</div>
+        <div>${statusPill(o.status)}</div>
+        <div class="order-actions-row"><span class="btn ghost sm">Open</span></div>
+      </div>`;
+  }).join('');
+  $$('#ordersList .order-row').forEach((row) => row.addEventListener('click', () => { location.hash = `#order/${row.dataset.order}`; }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Order detail                                                        */
+/* ------------------------------------------------------------------ */
+
+function stopOrderPoll() {
+  if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+}
+
+async function openOrder(id) {
+  stopOrderPoll();
+  state.currentOrderId = id;
+  state.currentOrder = null;
+  state.lastFinalStatus = null;
+  $$('.view').forEach((v) => v.classList.add('hidden'));
+  $('#view-order').classList.remove('hidden');
+  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === (state.ordersScope === 'all' ? 'admin-orders' : 'orders')));
+  $('#viewTitle').textContent = 'Order details';
+  $('#viewSub').textContent = 'Live progress, results and logs';
+  if (location.hash !== `#order/${id}`) history.replaceState(null, '', `#order/${id}`);
+  await fetchOrderOnce(id);
+  state.pollTimer = setInterval(() => fetchOrderOnce(id), 1500);
+}
+
+async function fetchOrderOnce(id) {
+  if (state.currentOrderId !== id) return;
+  try {
+    const data = await api(`/api/orders/${id}`);
+    const o = data.order;
+    state.currentOrder = o;
+    renderOrderDetail(o);
+    const active = ['queued', 'running'].includes(o.status);
+    if (!active) {
+      stopOrderPoll();
+      if (state.lastFinalStatus !== o.status) {
+        state.lastFinalStatus = o.status;
+        refreshMe();
+        if (o.status === 'completed') toast(`Order ${o.reference} completed — ${o.summary.success}/${o.summary.total} succeeded`, 'ok');
+        else if (o.status === 'failed') toast(`Order ${o.reference} finished with no successful signups — charged amount refunded`, 'err');
+        else if (o.status === 'cancelled') toast(`Order ${o.reference} cancelled`, '');
+      }
+    }
+  } catch (err) {
+    stopOrderPoll();
+    toast(err.message, 'err');
+    location.hash = '#orders';
+  }
+}
+
+function renderOrderDetail(o) {
+  const s = o.summary || {};
+  $('#odTitle').textContent = `${o.target_name} · ${o.reference}`;
+  $('#odMeta').textContent = `Placed ${fmtDate(o.created_at)} by ${o.username || '—'} · ${o.quantity} pcs · ${o.ip_mode === 'same' ? 'Same IP' : 'Different IP'} · ${titleCase(o.speed)} · invite ${o.invite_code || '—'} · adapter ${o.adapter || 'browser'}`;
+  const st = $('#odStatus');
+  st.textContent = titleCase(o.status);
+  st.className = `pill ${['queued', 'running', 'completed', 'failed', 'cancelled', 'otp_required'].includes(o.status) ? o.status : 'neutral'}`;
+  $('#odCancel').classList.toggle('hidden', !['queued', 'running'].includes(o.status));
+  $('#odCancel').onclick = async () => {
+    if (!confirm('Cancel this order? Unfinished signups will be refunded.')) return;
+    try { await api(`/api/orders/${o.id}/cancel`, { method: 'POST', body: {} }); toast('Cancelling order…', ''); fetchOrderOnce(o.id); } catch (err) { toast(err.message, 'err'); }
+  };
+  $('#odDownload').onclick = () => { window.location.href = `/api/orders/${o.id}/download`; };
+
+  const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+  $('#odProgress').style.width = `${pct}%`;
+  $('#odStats').innerHTML = [
+    ['Total', s.total ?? 0, ''],
+    ['Done', s.done ?? 0, 'blue'],
+    ['Success', s.success ?? 0, 'green'],
+    ['Failed', s.failed ?? 0, 'red'],
+    ['OTP required', s.otp_required ?? 0, 'amber'],
+    ['Pending', s.pending ?? 0, ''],
+    ['Charged', money(o.total_paise || 0), ''],
+    ['Refunded', money(o.refunded_paise || 0), 'green'],
+    ['Success rate', s.done ? `${Math.round((s.success / s.done) * 100)}%` : '—', ''],
+  ].map(([lbl, num, cls]) => `<div class="stat ${cls}"><div class="num">${esc(num)}</div><div class="lbl">${esc(lbl)}</div></div>`).join('');
+  $('#odResultCount').textContent = `${(o.results || []).length} finished`;
+
+  const rows = [...(o.results || [])].sort((a, b) => (a.index || 0) - (b.index || 0));
+  const tbody = $('#odResults');
+  $('#odEmpty').classList.toggle('hidden', rows.length > 0);
+  tbody.innerHTML = rows.map((r) => {
+    const ident = r.phone || r.email || '—';
+    const status = r.status === 'success' ? 'success' : r.status === 'otp_required' ? 'otp_required' : 'failed';
+    return `<tr>
+      <td>${esc(r.index ?? '')}</td>
+      <td class="mono">${esc(ident)}${r.phone ? `<button class="copy" data-copy="${esc(r.phone)}">Copy</button>` : ''}</td>
+      <td class="mono">${esc(r.password || '—')}${r.password ? `<button class="copy" data-copy="${esc(r.password)}">Copy</button>` : ''}</td>
+      <td class="mono">${esc(r.invite_code || '—')}</td>
+      <td class="mono">${esc(r.uid || '—')}${r.nickname ? `<div class="sub">${esc(r.nickname)}</div>` : ''}</td>
+      <td class="mono">${esc(r.ip || '—')}</td>
+      <td><span class="pill ${status}">${esc(titleCase(r.status))}</span></td>
+      <td class="detail">${esc(r.message || '')}${r.screenshot ? ` <a class="shot" href="${esc(r.screenshot)}" target="_blank" rel="noopener">screenshot</a>` : ''}</td>
+      <td class="mono">${r.duration_ms ? `${(r.duration_ms / 1000).toFixed(1)}s` : '—'}</td>
+    </tr>`;
+  }).join('');
+
+  const logs = o.logs || [];
+  $('#odLog').textContent = logs.length ? logs.map((l) => `[${new Date(l.at).toLocaleTimeString('en-IN', { hour12: false })}] ${l.msg}`).join('\n') : 'Waiting for worker output…';
+  const logEl = $('#odLog');
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+$('#backToOrders').addEventListener('click', () => {
+  location.hash = state.ordersScope === 'all' ? '#admin-orders' : '#orders';
+});
+
+/* ------------------------------------------------------------------ */
+/* Wallet                                                             */
+/* ------------------------------------------------------------------ */
+
+async function loadWallet() {
+  try {
+    const data = await api('/api/wallet');
+    $('#walBal').textContent = money(data.balance_paise);
+    $('#walHint').textContent = `Minimum deposit ${money(data.min_deposit_paise)}. Failed signups are refunded automatically.`;
+    $('#payNote').textContent = data.pay_note || 'Submit your UPI / bank transaction reference below. Your wallet is credited after the admin verifies the payment.';
+    $('#depAmount').min = String(Math.ceil((data.min_deposit_paise || 100) / 100));
+    $('#walMini').innerHTML = `
+      <div class="wallet-mini-row"><span>Total credited (deposits + gifts)</span><b>${money((data.transactions || []).filter((t) => ['deposit', 'gift', 'admin_credit'].includes(t.type)).reduce((a, t) => a + Math.max(0, t.amount_paise), 0))}</b></div>
+      <div class="wallet-mini-row"><span>Spent on orders (net)</span><b>${money(-(data.transactions || []).filter((t) => ['order_charge', 'order_refund'].includes(t.type)).reduce((a, t) => a + t.amount_paise, 0))}</b></div>`;
+    renderDeposits(data.deposits || [], '#depTable', '#depEmpty', false);
+    renderTransactions(data.transactions || [], '#txTable', '#txEmpty');
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+function renderDeposits(list, tableSel, emptySel, adminMode) {
+  const tbl = $(tableSel);
+  $(emptySel)?.classList.toggle('hidden', list.length > 0);
+  if (!list.length) { tbl.innerHTML = ''; return; }
+  tbl.innerHTML = `
+    <thead><tr><th>Reference</th>${adminMode ? '<th>User</th>' : ''}<th>Amount</th><th>Method</th><th>UTR / txn ref</th><th>Status</th><th>Note</th><th>Submitted</th>${adminMode ? '<th>Actions</th>' : ''}</tr></thead>
+    <tbody>${list.map((d) => `<tr>
+      <td class="mono">${esc(d.reference)}</td>
+      ${adminMode ? `<td>${esc(d.username || '—')}</td>` : ''}
+      <td><b>${money(d.amount_paise)}</b></td>
+      <td>${esc((d.method || 'upi').toUpperCase())}</td>
+      <td class="mono">${esc(d.txn_reference || '')}</td>
+      <td><span class="pill ${d.status === 'approved' ? 'success' : d.status === 'rejected' ? 'failed' : 'queued'}">${esc(titleCase(d.status))}</span></td>
+      <td class="detail">${esc(d.note || '')}</td>
+      <td class="mono">${fmtDate(d.created_at)}</td>
+      ${adminMode ? `<td>${d.status === 'pending' ? `<div class="flex gap8"><button class="btn primary sm" data-dep-approve="${esc(d.id)}">Approve</button><button class="btn danger sm" data-dep-reject="${esc(d.id)}">Reject</button></div>` : `<span class="sub">${esc(d.reviewed_by || '')}</span>`}</td>` : ''}
+    </tr>`).join('')}</tbody>`;
+}
+
+function renderTransactions(list, tableSel, emptySel) {
+  const tbl = $(tableSel);
+  $(emptySel)?.classList.toggle('hidden', list.length > 0);
+  if (!list.length) { tbl.innerHTML = ''; return; }
+  const typeLabel = { deposit: 'Deposit', admin_credit: 'Admin credit', admin_debit: 'Admin debit', order_charge: 'Order payment', order_refund: 'Order refund', gift: 'Gift code', signup_bonus: 'Welcome bonus', referral_bonus: 'Referral bonus' };
+  tbl.innerHTML = `
+    <thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Note</th></tr></thead>
+    <tbody>${list.map((t) => `<tr>
+      <td class="mono">${fmtDate(t.created_at)}</td>
+      <td>${esc(typeLabel[t.type] || titleCase(t.type))}</td>
+      <td style="color:${t.amount_paise >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700">${moneySigned(t.amount_paise)}</td>
+      <td class="mono">${money(t.balance_after_paise)}</td>
+      <td class="detail">${esc(t.note || '')}</td>
+    </tr>`).join('')}</tbody>`;
+}
+
+$('#depositForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#depError'), '');
+  const amount = Math.round((Number($('#depAmount').value) || 0) * 100);
+  const reference = $('#depRef').value.trim();
+  if (amount <= 0) return showError($('#depError'), 'Enter a valid amount.');
+  try {
+    await api('/api/wallet/deposit', { method: 'POST', body: { amount_paise: amount, method: $('#depMethod').value, reference } });
+    $('#depAmount').value = '';
+    $('#depRef').value = '';
+    toast('Deposit request submitted — awaiting admin approval', 'ok');
+    loadWallet();
+  } catch (err) {
+    showError($('#depError'), err.message);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Account                                                            */
+/* ------------------------------------------------------------------ */
+
+async function loadAccount() {
+  const u = state.me;
+  $('#accUsername').textContent = u.username;
+  $('#accRole').textContent = titleCase(u.role);
+  $('#accEmail').textContent = u.email || '—';
+  $('#accJoined').textContent = fmtDate(u.created_at);
+  $('#accBalance').textContent = money(u.balance_paise);
+  try {
+    const ref = await api('/api/referrals');
+    $('#refBonus').textContent = ref.bonus_paise > 0 ? `${money(ref.bonus_paise)} per friend` : '';
+    $('#refCode').textContent = ref.code || '—';
+    $('#refLink').textContent = `${location.origin}/?ref=${ref.code}`;
+    $('#refCount').textContent = String(ref.referred_count || 0);
+    $('#refEarn').textContent = money(ref.earnings_paise || 0);
+    $('#refList').innerHTML = (ref.referred || []).map((r) => `<div class="ref-item"><span>${esc(r.username)}</span><span class="sub">${fmtDate(r.created_at)}</span></div>`).join('');
+  } catch {}
+}
+
+$('#copyRefBtn').addEventListener('click', () => { navigator.clipboard?.writeText($('#refCode').textContent).then(() => toast('Referral code copied', 'ok')); });
+$('#copyRefLinkBtn').addEventListener('click', () => { navigator.clipboard?.writeText($('#refLink').textContent).then(() => toast('Referral link copied', 'ok')); });
+
+$('#passwordForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#pwError'), '');
+  try {
+    await api('/api/auth/password', { method: 'POST', body: { current: $('#pwCur').value, next: $('#pwNew').value } });
+    $('#pwCur').value = '';
+    $('#pwNew').value = '';
+    toast('Password updated', 'ok');
+  } catch (err) {
+    showError($('#pwError'), err.message);
+  }
+});
+
+$('#giftForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#giftError'), '');
+  try {
+    const data = await api('/api/gift/redeem', { method: 'POST', body: { code: $('#giftCode').value.trim() } });
+    $('#giftCode').value = '';
+    toast(`Gift code redeemed — ${money(data.credit_paise)} added`, 'ok');
+    await refreshMe();
+    loadAccount();
+  } catch (err) {
+    showError($('#giftError'), err.message);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Admin — dashboard                                                  */
+/* ------------------------------------------------------------------ */
+
+async function loadAdminDashboard() {
+  try {
+    const d = await api('/api/admin/stats');
+    const cards = [
+      ['Users', d.users, ''],
+      ['Orders total', d.orders_total, ''],
+      ['Orders today', d.orders_today, 'blue'],
+      ['Signups success', d.signups_success, 'green'],
+      ['Signups failed', d.signups_failed, 'red'],
+      ['Success rate', d.success_rate === null ? '—' : `${d.success_rate}%`, 'green'],
+      ['Revenue', money(d.revenue_paise), 'green'],
+      ['Wallet liability', money(d.wallet_liability_paise), 'amber'],
+      ['Pending deposits', `${d.pending_deposits.count} · ${money(d.pending_deposits.amount_paise)}`, 'amber'],
+      ['Active orders', d.active_orders, 'blue'],
+    ];
+    $('#dashStats').innerHTML = cards.map(([lbl, num, cls]) => `<div class="stat ${cls}"><div class="num">${esc(num)}</div><div class="lbl">${esc(lbl)}</div></div>`).join('');
+    $('#dashOrders').innerHTML = `
+      <thead><tr><th>Reference</th><th>User</th><th>Service</th><th>Qty</th><th>Status</th><th>Total</th><th>When</th></tr></thead>
+      <tbody>${(d.recent_orders || []).map((o) => `<tr data-order="${esc(o.id)}" style="cursor:pointer">
+        <td class="mono">${esc(o.reference)}</td><td>${esc(o.username || '—')}</td><td>${esc(o.target_name)}</td><td>${esc(o.quantity)}</td>
+        <td>${statusPill(o.status)}</td><td>${money(o.total_paise)}</td><td class="mono">${fmtDate(o.created_at)}</td>
+      </tr>`).join('') || '<tr><td colspan="7" class="empty">No orders yet.</td></tr>'}</tbody>`;
+    $('#dashOrders').onclick = (e) => { const tr = e.target.closest('[data-order]'); if (tr) location.hash = `#order/${tr.dataset.order}`; };
+    $('#dashGames').innerHTML = `
+      <thead><tr><th>Service</th><th>Adapter</th><th>Orders</th><th>Success</th><th>Failed</th><th>Success rate</th></tr></thead>
+      <tbody>${(d.games || []).map((g) => `<tr><td>${esc(g.name)}${g.enabled ? '' : ' <span class="sub">(disabled)</span>'}</td><td>${esc(g.adapter)}</td><td>${g.orders}</td><td style="color:var(--green)">${g.success}</td><td style="color:var(--red)">${g.failed}</td><td>${g.success_rate === null ? '—' : g.success_rate + '%'}</td></tr>`).join('')}</tbody>`;
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin — games                                                      */
+/* ------------------------------------------------------------------ */
+
+let adminGames = [];
+
+async function loadAdminGames() {
+  try {
+    const data = await api('/api/admin/games');
+    adminGames = data.games || [];
+    renderAdminGames();
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+function renderAdminGames() {
+  const tbl = $('#gamesTable');
+  if (!adminGames.length) { tbl.innerHTML = '<tbody><tr><td class="empty">No services yet.</td></tr></tbody>'; return; }
+  tbl.innerHTML = `
+    <thead><tr><th>Service</th><th>Category</th><th>URL</th><th>Adapter</th><th>Price (diff / same)</th><th>Invite</th><th>Enabled</th><th>Orders</th><th>Success rate</th><th>Actions</th></tr></thead>
+    <tbody>${adminGames.map((g) => `<tr>
+      <td><b>${esc(g.name)}</b>${g.builtIn ? ' <span class="pill neutral">built-in</span>' : ''}</td>
+      <td>${esc(g.category || '')}</td>
+      <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(g.url)}</td>
+      <td class="mono">${esc(g.adapter || 'browser')}</td>
+      <td class="mono">${money(g.price_different_paise)} / ${money(g.price_same_paise)}</td>
+      <td>${g.invite_required ? 'Required' : 'Optional'}</td>
+      <td><span class="pill ${g.enabled !== false ? 'success' : 'failed'}">${g.enabled !== false ? 'Enabled' : 'Disabled'}</span></td>
+      <td>${g.stats?.orders ?? 0}</td>
+      <td>${g.stats && (g.stats.success + g.stats.failed) > 0 ? Math.round((g.stats.success / (g.stats.success + g.stats.failed)) * 100) + '%' : '—'}</td>
+      <td><div class="flex gap8"><button class="btn ghost sm" data-game-edit="${esc(g.id)}">Edit</button><button class="btn ghost sm" data-game-toggle="${esc(g.id)}">${g.enabled !== false ? 'Disable' : 'Enable'}</button>${g.builtIn ? '' : `<button class="btn danger sm" data-game-del="${esc(g.id)}">Delete</button>`}</div></td>
+    </tr>`).join('')}</tbody>`;
+  $$('#gamesTable [data-game-edit]').forEach((b) => b.addEventListener('click', () => openGameForm(adminGames.find((g) => g.id === b.dataset.gameEdit))));
+  $$('#gamesTable [data-game-toggle]').forEach((b) => b.addEventListener('click', async () => {
+    const g = adminGames.find((x) => x.id === b.dataset.gameToggle);
+    try { await api(`/api/admin/games/${g.id}`, { method: 'PUT', body: { enabled: !(g.enabled !== false) } }); loadAdminGames(); } catch (err) { toast(err.message, 'err'); }
+  }));
+  $$('#gamesTable [data-game-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Delete this service?')) return;
+    try { await api(`/api/admin/games/${b.dataset.gameDel}`, { method: 'DELETE' }); toast('Service deleted', 'ok'); loadAdminGames(); } catch (err) { toast(err.message, 'err'); }
+  }));
+}
+
+function openGameForm(game) {
+  const form = $('#gameForm');
+  form.classList.remove('hidden');
+  $('#gameFormTitle').textContent = game ? `Edit service — ${game.name}` : 'Add service';
+  $('#gfId').value = game?.id || '';
+  $('#gfName').value = game?.name || '';
+  $('#gfCategory').value = game?.category || '';
+  $('#gfUrl').value = game?.url || '';
+  $('#gfSignup').value = game?.signup_url || '';
+  $('#gfAdapter').value = game?.adapter || 'browser';
+  $('#gfPriceDiff').value = game ? (game.price_different_paise / 100).toFixed(2).replace(/\.00$/, '') : '2';
+  $('#gfPriceSame').value = game ? (game.price_same_paise / 100).toFixed(2).replace(/\.00$/, '') : '1.5';
+  $('#gfNotes').value = game?.notes || '';
+  $('#gfInvite').checked = game ? !!game.invite_required : true;
+  $('#gfEnabled').checked = game ? game.enabled !== false : true;
+  showError($('#gfError'), '');
+  form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+$('#gameFormToggle').addEventListener('click', () => openGameForm(null));
+$('#gfCancel').addEventListener('click', () => { $('#gameForm').classList.add('hidden'); showError($('#gfError'), ''); });
+
+$('#gameForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#gfError'), '');
+  const id = $('#gfId').value;
+  const payload = {
+    name: $('#gfName').value.trim(),
+    category: $('#gfCategory').value.trim() || 'General',
+    url: $('#gfUrl').value.trim(),
+    signup_url: $('#gfSignup').value.trim(),
+    adapter: $('#gfAdapter').value,
+    price_different_paise: Math.round((Number($('#gfPriceDiff').value) || 0) * 100),
+    price_same_paise: Math.round((Number($('#gfPriceSame').value) || 0) * 100),
+    notes: $('#gfNotes').value.trim(),
+    invite_required: $('#gfInvite').checked,
+    enabled: $('#gfEnabled').checked,
+  };
+  try {
+    if (id) await api(`/api/admin/games/${id}`, { method: 'PUT', body: payload });
+    else await api('/api/admin/games', { method: 'POST', body: payload });
+    toast(id ? 'Service updated' : 'Service added', 'ok');
+    $('#gameForm').classList.add('hidden');
+    await loadAdminGames();
+    await loadGames();
+  } catch (err) {
+    showError($('#gfError'), err.message);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Admin — users                                                      */
+/* ------------------------------------------------------------------ */
+
+let userSearchTimer = null;
+
+async function loadAdminUsers() {
+  try {
+    const q = $('#userSearch').value.trim();
+    const data = await api(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    renderAdminUsers(data.users || []);
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+$('#userSearch').addEventListener('input', () => {
+  clearTimeout(userSearchTimer);
+  userSearchTimer = setTimeout(loadAdminUsers, 250);
+});
+
+function renderAdminUsers(users) {
+  const tbl = $('#usersTable');
+  if (!users.length) { tbl.innerHTML = '<tbody><tr><td class="empty">No users found.</td></tr></tbody>'; return; }
+  tbl.innerHTML = `
+    <thead><tr><th>Username</th><th>Email</th><th>Role</th><th>Balance</th><th>Orders</th><th>Referral code</th><th>Joined</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${users.map((u) => `<tr>
+      <td><b>${esc(u.username)}</b></td><td>${esc(u.email || '—')}</td>
+      <td><span class="pill ${u.role === 'admin' ? 'success' : 'neutral'}">${esc(titleCase(u.role))}</span></td>
+      <td class="mono">${money(u.balance_paise)}</td><td>${u.orders_count}</td><td class="mono">${esc(u.referral_code || '')}</td>
+      <td class="mono">${fmtDate(u.created_at)}</td>
+      <td><span class="pill ${u.disabled ? 'failed' : 'success'}">${u.disabled ? 'Disabled' : 'Active'}</span></td>
+      <td><div class="flex gap8">
+        <button class="btn ghost sm" data-user-credit="${esc(u.id)}">Credit / debit</button>
+        <button class="btn ghost sm" data-user-role="${esc(u.id)}">${u.role === 'admin' ? 'Make user' : 'Make admin'}</button>
+        <button class="btn ghost sm" data-user-toggle="${esc(u.id)}">${u.disabled ? 'Enable' : 'Disable'}</button>
+      </div></td>
+    </tr>`).join('')}</tbody>`;
+  const find = (id) => users.find((x) => x.id === id);
+  $$('#usersTable [data-user-credit]').forEach((b) => b.addEventListener('click', () => {
+    const u = find(b.dataset.userCredit);
+    openModal({
+      title: `Adjust balance — ${u.username}`,
+      body: `<p class="sub" style="margin-bottom:12px">Current balance: <b>${money(u.balance_paise)}</b>. Use a positive amount to credit, negative to debit.</p>
+        <div class="field"><label for="mcAmount">Amount (₹)</label><input id="mcAmount" type="number" step="0.01" placeholder="e.g. 50 or -20" required></div>
+        <div class="field"><label for="mcNote">Note <span class="opt">(optional)</span></label><input id="mcNote" type="text" maxlength="160" placeholder="Reason for the adjustment"></div>`,
+      confirmLabel: 'Apply',
+      onConfirm: async () => {
+        const amount = Math.round((Number($('#mcAmount').value) || 0) * 100);
+        if (!amount) throw new Error('Enter a non-zero amount.');
+        await api(`/api/admin/users/${u.id}/credit`, { method: 'POST', body: { amount_paise: amount, note: $('#mcNote').value.trim() } });
+        toast('Balance updated', 'ok');
+        loadAdminUsers();
+      },
+    });
+  }));
+  $$('#usersTable [data-user-role]').forEach((b) => b.addEventListener('click', async () => {
+    const u = find(b.dataset.userRole);
+    try { await api(`/api/admin/users/${u.id}/role`, { method: 'POST', body: { role: u.role === 'admin' ? 'user' : 'admin' } }); loadAdminUsers(); } catch (err) { toast(err.message, 'err'); }
+  }));
+  $$('#usersTable [data-user-toggle]').forEach((b) => b.addEventListener('click', async () => {
+    const u = find(b.dataset.userToggle);
+    try { await api(`/api/admin/users/${u.id}/toggle`, { method: 'POST', body: {} }); loadAdminUsers(); } catch (err) { toast(err.message, 'err'); }
+  }));
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin — deposits                                                   */
+/* ------------------------------------------------------------------ */
+
+async function loadAdminDeposits() {
+  try {
+    const data = await api('/api/admin/deposits');
+    renderDeposits(data.deposits || [], '#adminDepTable', '#adminDepEmpty', true);
+    $$('#adminDepTable [data-dep-approve]').forEach((b) => b.addEventListener('click', () => reviewDeposit(b.dataset.depApprove, 'approve')));
+    $$('#adminDepTable [data-dep-reject]').forEach((b) => b.addEventListener('click', () => reviewDeposit(b.dataset.depReject, 'reject')));
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+function reviewDeposit(id, action) {
+  if (action === 'approve') {
+    if (!confirm('Approve this deposit and credit the user wallet?')) return;
+    api(`/api/admin/deposits/${id}/approve`, { method: 'POST', body: {} })
+      .then(() => { toast('Deposit approved and wallet credited', 'ok'); loadAdminDeposits(); })
+      .catch((err) => toast(err.message, 'err'));
+  } else {
+    openModal({
+      title: 'Reject deposit',
+      body: `<div class="field"><label for="mcReason">Reason <span class="opt">(optional)</span></label><input id="mcReason" type="text" maxlength="160" placeholder="e.g. UTR not found"></div>`,
+      confirmLabel: 'Reject deposit',
+      onConfirm: async () => {
+        await api(`/api/admin/deposits/${id}/reject`, { method: 'POST', body: { reason: $('#mcReason').value.trim() } });
+        toast('Deposit rejected', 'ok');
+        loadAdminDeposits();
+      },
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin — gift codes                                                 */
+/* ------------------------------------------------------------------ */
+
+async function loadAdminGifts() {
+  try {
+    const data = await api('/api/admin/gift-codes');
+    renderAdminGifts(data.gift_codes || []);
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+function renderAdminGifts(list) {
+  const tbl = $('#giftTable');
+  $('#giftEmpty').classList.toggle('hidden', list.length > 0);
+  if (!list.length) { tbl.innerHTML = ''; return; }
+  tbl.innerHTML = `
+    <thead><tr><th>Code</th><th>Amount</th><th>Claims</th><th>Status</th><th>Created</th><th></th></tr></thead>
+    <tbody>${list.map((g) => `<tr>
+      <td class="mono"><b>${esc(g.code)}</b><button class="copy" data-copy="${esc(g.code)}">Copy</button></td>
+      <td>${money(g.amount_paise)}</td>
+      <td>${(g.claims || []).length} / ${g.max_claims}</td>
+      <td><span class="pill ${g.active !== false ? 'success' : 'failed'}">${g.active !== false ? 'Active' : 'Inactive'}</span></td>
+      <td class="mono">${fmtDate(g.created_at)}</td>
+      <td><button class="btn danger sm" data-gift-del="${esc(g.id)}">Delete</button></td>
+    </tr>`).join('')}</tbody>`;
+  $$('#giftTable [data-gift-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Delete this gift code?')) return;
+    try { await api(`/api/admin/gift-codes/${b.dataset.giftDel}`, { method: 'DELETE' }); toast('Gift code deleted', 'ok'); loadAdminGifts(); } catch (err) { toast(err.message, 'err'); }
+  }));
+}
+
+$('#giftCreateForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#gcError'), '');
+  try {
+    const data = await api('/api/admin/gift-codes', {
+      method: 'POST',
+      body: {
+        amount_paise: Math.round((Number($('#gcAmount').value) || 0) * 100),
+        max_claims: Number($('#gcMax').value) || 1,
+        code: $('#gcCode').value.trim(),
+      },
+    });
+    $('#gcAmount').value = '';
+    $('#gcCode').value = '';
+    toast(`Gift code ${data.gift_code.code} created`, 'ok');
+    loadAdminGifts();
+  } catch (err) {
+    showError($('#gcError'), err.message);
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Admin — settings                                                   */
+/* ------------------------------------------------------------------ */
+
+async function loadAdminSettings() {
+  try {
+    const [data, txs] = await Promise.all([api('/api/admin/settings'), api('/api/admin/transactions')]);
+    const s = data.settings;
+    const i = data.integrations;
+    $('#stSignupBonus').value = (s.signup_bonus_paise / 100).toString();
+    $('#stRefBonus').value = (s.referral_bonus_paise / 100).toString();
+    $('#stMinDep').value = (s.min_deposit_paise / 100).toString();
+    $('#stPayNote').value = s.pay_note || '';
+    $('#stRegOpen').checked = s.registrations_open !== false;
+    $('#integrationsList').innerHTML = `
+      <div><span>Residential proxy</span><b style="color:${i.proxy.configured ? 'var(--green)' : 'var(--red)'}">${i.proxy.configured ? `${esc(i.proxy.label || 'Residential')} · ${esc(i.proxy.host)}:${esc(i.proxy.port)} · ${esc((i.proxy.country || 'any').toUpperCase())}` : 'Not configured (direct)'}</b></div>
+      <div><span>2Captcha fallback</span><b style="color:${i.two_captcha ? 'var(--green)' : 'var(--muted)'}">${i.two_captcha ? 'Configured' : 'Not configured'}</b></div>
+      <div><span>Worker concurrency</span><b>${esc(i.concurrency)}</b></div>
+      <div><span>Max quantity / order</span><b>${esc(i.max_quantity)}</b></div>`;
+    renderTransactions(txs.transactions || [], '#adminTxTable', null);
+  } catch (err) {
+    if (err.status !== 401) toast(err.message, 'err');
+  }
+}
+
+$('#settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  showError($('#stError'), '');
+  try {
+    await api('/api/admin/settings', {
+      method: 'PUT',
+      body: {
+        signup_bonus_paise: Math.round((Number($('#stSignupBonus').value) || 0) * 100),
+        referral_bonus_paise: Math.round((Number($('#stRefBonus').value) || 0) * 100),
+        min_deposit_paise: Math.round((Number($('#stMinDep').value) || 0) * 100),
+        pay_note: $('#stPayNote').value.trim(),
+        registrations_open: $('#stRegOpen').checked,
+      },
+    });
+    state.config = await api('/api/config');
+    renderUserChip();
+    toast('Settings saved', 'ok');
+  } catch (err) {
+    showError($('#stError'), err.message);
+  }
+});
+
+$('#refreshAdminTx').addEventListener('click', loadAdminSettings);
+$('#refreshDeposits').addEventListener('click', loadAdminDeposits);
+
+/* ------------------------------------------------------------------ */
+/* Modal wiring + init                                                */
+/* ------------------------------------------------------------------ */
+
+$('#modalCancel').addEventListener('click', closeModal);
+$('#modalHost').addEventListener('click', (e) => { if (e.target.id === 'modalHost') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modalHost').classList.contains('hidden')) closeModal(); });
+
+(async function init() {
+  // referral link capture: /?ref=CODE → prefill registration form
+  const params = new URLSearchParams(location.search);
+  const ref = params.get('ref');
+  if (ref) {
+    $('#regRef').value = ref.toUpperCase();
+    switchAuthTab('register');
+  }
+  try {
+    await boot();
+  } catch {
+    showAuth();
+  }
+})();

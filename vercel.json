@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://ravi35-signup-panel.hf.space/api/:path*"
+    },
+    {
+      "source": "/shots/:path*",
+      "destination": "https://ravi35-signup-panel.hf.space/shots/:path*"
+    }
+  ]
+}

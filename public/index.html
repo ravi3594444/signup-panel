@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SignupPanel — Residential signup automation</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff5a3d'/%3E%3Ctext x='32' y='45' font-size='38' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ES%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+  <!-- ================= AUTH SCREEN ================= -->
+  <div id="authScreen" class="auth-screen hidden">
+    <div class="auth-hero">
+      <div class="brand big">
+        <div class="brand-mark">S</div>
+        <div><div class="brand-name">Signup<span>Panel</span></div><div class="brand-sub">Residential signup automation</div></div>
+      </div>
+      <h1>Bulk signups.<br>Real browsers. Rotating IPs.</h1>
+      <p>Pick a target app, drop in the invite code, choose how many accounts you need and watch them get created live — each from a fresh residential IP.</p>
+      <ul class="auth-points">
+        <li><b>Decodo residential IPs</b> — unique sticky session per account</li>
+        <li><b>Stealth Chromium workers</b> — phone, invite code, passwords, slider captcha</li>
+        <li><b>Direct API adapters</b> — e.g. 13L registers in seconds</li>
+        <li><b>Wallet + auto refunds</b> — pay only for confirmed accounts</li>
+      </ul>
+    </div>
+    <div class="auth-card">
+      <div class="auth-tabs">
+        <button type="button" id="tabLogin" class="active">Sign in</button>
+        <button type="button" id="tabRegister">Create account</button>
+      </div>
+      <form id="loginForm" class="auth-form">
+        <div class="field"><label for="loginUser">Username</label><input id="loginUser" type="text" autocomplete="username" placeholder="your username" required></div>
+        <div class="field"><label for="loginPass">Password</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required></div>
+        <div id="loginError" class="form-error hidden"></div>
+        <button type="submit" class="btn primary block big">Sign in</button>
+      </form>
+      <form id="registerForm" class="auth-form hidden">
+        <div class="field"><label for="regUser">Username</label><input id="regUser" type="text" autocomplete="username" placeholder="3–20 letters, numbers, _" required></div>
+        <div class="field"><label for="regEmail">Email <span class="opt">(optional)</span></label><input id="regEmail" type="text" autocomplete="email" placeholder="you@example.com"></div>
+        <div class="field"><label for="regPass">Password</label><input id="regPass" type="password" autocomplete="new-password" placeholder="at least 6 characters" required></div>
+        <div class="field"><label for="regRef">Referral code <span class="opt">(optional)</span></label><input id="regRef" type="text" placeholder="e.g. AB12CD34"></div>
+        <div id="regBonusNote" class="hint"></div>
+        <div id="regError" class="form-error hidden"></div>
+        <button type="submit" class="btn primary block big">Create account</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ================= APP ================= -->
+  <div id="app" class="app hidden">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div>
+          <div class="brand-name">Signup<span>Panel</span></div>
+          <div class="brand-sub">Residential signup automation</div>
+        </div>
+      </div>
+      <nav class="nav">
+        <div class="nav-label">Workspace</div>
+        <button class="nav-item active" data-view="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Order</span></button>
+        <button class="nav-item" data-view="orders"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>My Orders</span></button>
+        <button class="nav-item" data-view="wallet"><svg viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 7l3-3h12l3 3M16 13h2"/></svg><span>Wallet</span></button>
+        <button class="nav-item" data-view="account"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg><span>Account</span></button>
+
+        <div id="adminNav" class="hidden">
+          <div class="nav-label">Admin</div>
+          <button class="nav-item" data-view="admin-dashboard"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 8h6V4h-6z"/></svg><span>Dashboard</span></button>
+          <button class="nav-item" data-view="admin-games"><svg viewBox="0 0 24 24"><path d="M4 5h16v5H4zM4 14h16v5H4z"/></svg><span>Games &amp; Pricing</span></button>
+          <button class="nav-item" data-view="admin-orders"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h4"/></svg><span>All Orders</span></button>
+          <button class="nav-item" data-view="admin-users"><svg viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c1.2-3 3.8-4.5 7-4.5s5.8 1.5 7 4.5M17 8h5M19.5 5.5v5"/></svg><span>Users</span></button>
+          <button class="nav-item" data-view="admin-deposits"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span>Deposits</span></button>
+          <button class="nav-item" data-view="admin-gifts"><svg viewBox="0 0 24 24"><path d="M4 10h16v10H4zM3 6h18v4H3zM12 6v14M12 6c-2-3-6-3-6-1s3 1 6 1c3 0 6 1 6-1s-4-2-6 1z"/></svg><span>Gift Codes</span></button>
+          <button class="nav-item" data-view="admin-settings"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2.1-1.2L14 3h-4l-.5 2.7a7 7 0 0 0-2.1 1.2l-2.3-1-2 3.4 2 1.5a7 7 0 0 0 0 2.4l-2 1.5 2 3.4 2.3-1a7 7 0 0 0 2.1 1.2L10 21h4l.5-2.7a7 7 0 0 0 2.1-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg><span>Settings</span></button>
+        </div>
+      </nav>
+      <div class="side-foot">
+        <div id="sideBadges" class="side-badges"></div>
+        <div class="user-chip">
+          <div class="avatar" id="userAvatar">?</div>
+          <div class="user-meta"><div class="user-name" id="userChipName">—</div><div class="user-bal" id="userChipBal">₹0.00</div></div>
+          <button id="logoutBtn" class="icon-btn" title="Log out"><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg></button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="viewTitle">New Order</h1>
+          <p id="viewSub" class="sub"></p>
+        </div>
+        <div class="top-badges">
+          <span class="pill neutral" id="balanceChip">₹0.00</span>
+          <span class="pill neutral" id="proxyBadge">—</span>
+        </div>
+      </header>
+
+      <!-- ============ NEW ORDER ============ -->
+      <section id="view-new" class="view">
+        <div class="new-grid">
+          <div class="card form-card">
+            <div class="field">
+              <label for="gameSelect">Select service</label>
+              <select id="gameSelect"></select>
+              <div id="gameNotes" class="hint"></div>
+            </div>
+
+            <div class="field">
+              <label for="inviteCode">Invitation code <span class="opt" id="inviteOpt">(required for this service)</span></label>
+              <input id="inviteCode" type="text" placeholder="e.g. 123456" autocomplete="off" maxlength="64">
+            </div>
+
+            <div class="field">
+              <label>IP preference</label>
+              <div class="choice-grid" id="ipChoices">
+                <button type="button" class="choice active" data-ip="different">
+                  <span class="choice-title">Different IP each signup <span class="price-tag" id="priceDiffTag"></span></span>
+                  <span class="choice-desc">New Decodo sticky session per account — each signup exits from a fresh residential IP.</span>
+                </button>
+                <button type="button" class="choice" data-ip="same">
+                  <span class="choice-title">Same IP for all <span class="price-tag" id="priceSameTag"></span></span>
+                  <span class="choice-desc">One shared sticky session — every account in this order uses the same residential IP.</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label>Speed</label>
+              <div class="speed-row" id="speedChoices">
+                <button type="button" class="seg" data-speed="slow">Slow<span>16–32s pause</span></button>
+                <button type="button" class="seg active" data-speed="medium">Medium<span>7–16s pause</span></button>
+                <button type="button" class="seg" data-speed="fast">Fast<span>2.5–6.5s pause</span></button>
+              </div>
+              <div class="hint" id="speedHint"></div>
+            </div>
+
+            <div class="field">
+              <label for="quantity">Quantity</label>
+              <div class="qty-row">
+                <button type="button" class="qty-btn" id="qtyMinus">−</button>
+                <input id="quantity" type="number" min="1" max="100" value="1">
+                <button type="button" class="qty-btn" id="qtyPlus">+</button>
+                <div class="qty-quick" id="qtyQuick">
+                  <button type="button" data-qty="1">1</button>
+                  <button type="button" data-qty="5">5</button>
+                  <button type="button" data-qty="10">10</button>
+                  <button type="button" data-qty="25">25</button>
+                  <button type="button" data-qty="50">50</button>
+                </div>
+              </div>
+              <div class="hint" id="qtyHint">Signups run 2 at a time. Each account gets a random 10-digit mobile number and a random password.</div>
+            </div>
+          </div>
+
+          <div class="card summary-card">
+            <div class="summary-head">
+              <h3>Order summary</h3>
+              <span class="pill neutral" id="sumStatus">Ready</span>
+            </div>
+            <div class="summary-rows">
+              <div><span>Service</span><b id="sumTarget">—</b></div>
+              <div><span>Invitation code</span><b id="sumInvite">—</b></div>
+              <div><span>IP preference</span><b id="sumIp">—</b></div>
+              <div><span>Unit price</span><b id="sumUnit">—</b></div>
+              <div><span>Quantity</span><b id="sumQty">1</b></div>
+              <div><span>Total cost</span><b id="sumTotal" class="accent">—</b></div>
+              <div><span>Wallet balance</span><b id="sumBal">—</b></div>
+              <div><span>Speed</span><b id="sumSpeed">Medium</b></div>
+              <div><span>Est. duration</span><b id="sumEta">—</b></div>
+              <div><span>Residential proxy</span><b id="sumProxy">—</b></div>
+            </div>
+            <div class="summary-note" id="sumNote">Failed signups are refunded to your wallet automatically. Nothing runs until you click “Start order”.</div>
+            <button id="startBtn" class="btn primary block big">Start order</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ ORDERS (mine / all) ============ -->
+      <section id="view-orders" class="view hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3 id="ordersTitle">My orders</h3>
+            <div class="flex gap8">
+              <div id="ordersScopeTabs" class="mini-tabs hidden">
+                <button type="button" data-scope="mine">My orders</button>
+                <button type="button" data-scope="all">All orders</button>
+              </div>
+              <button id="refreshOrders" class="btn ghost sm">Refresh</button>
+            </div>
+          </div>
+          <div id="ordersList" class="orders-list"></div>
+        </div>
+      </section>
+
+      <!-- ============ ORDER DETAIL ============ -->
+      <section id="view-order" class="view hidden">
+        <button id="backToOrders" class="btn ghost sm mb">← Back to orders</button>
+        <div class="card mb">
+          <div class="order-head">
+            <div>
+              <h3 id="odTitle">Order</h3>
+              <div class="sub" id="odMeta"></div>
+            </div>
+            <div class="order-actions">
+              <span class="pill" id="odStatus">—</span>
+              <button id="odCancel" class="btn danger sm hidden">Cancel</button>
+              <button id="odDownload" class="btn ghost sm">Download TXT</button>
+            </div>
+          </div>
+          <div class="progress"><div id="odProgress" class="progress-fill"></div></div>
+          <div class="stats" id="odStats"></div>
+        </div>
+
+        <div class="card mb">
+          <div class="card-head"><h3>Results</h3><span class="sub" id="odResultCount"></span></div>
+          <div class="table-wrap">
+            <table class="results-table">
+              <thead><tr><th>#</th><th>Phone / identifier</th><th>Password</th><th>Invite</th><th>UID / nickname</th><th>IP</th><th>Status</th><th>Detail</th><th>Time</th></tr></thead>
+              <tbody id="odResults"></tbody>
+            </table>
+          </div>
+          <div id="odEmpty" class="empty">No signups have finished yet.</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><h3>Live log</h3></div>
+          <pre id="odLog" class="log"></pre>
+        </div>
+      </section>
+
+      <!-- ============ WALLET ============ -->
+      <section id="view-wallet" class="view hidden">
+        <div class="wallet-grid">
+          <div class="card balance-card">
+            <div class="balance-label">Wallet balance</div>
+            <div class="balance-amount" id="walBal">₹0.00</div>
+            <div class="sub" id="walHint">Used to pay for orders. Failed signups are refunded automatically.</div>
+            <div class="wallet-mini" id="walMini"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Add funds</h3></div>
+            <div class="pay-note" id="payNote"></div>
+            <form id="depositForm">
+              <div class="field"><label for="depAmount">Amount (₹)</label><input id="depAmount" type="number" min="1" step="1" placeholder="e.g. 100" required></div>
+              <div class="field-row">
+                <div class="field"><label for="depMethod">Method</label><select id="depMethod"><option value="upi">UPI</option><option value="bank">Bank transfer</option><option value="usdt">USDT</option></select></div>
+                <div class="field"><label for="depRef">UTR / transaction reference</label><input id="depRef" type="text" placeholder="12-digit UTR or txn ID" maxlength="60" required></div>
+              </div>
+              <div id="depError" class="form-error hidden"></div>
+              <button type="submit" class="btn primary">Submit deposit request</button>
+            </form>
+          </div>
+        </div>
+        <div class="card mb">
+          <div class="card-head"><h3>Deposit requests</h3></div>
+          <div class="table-wrap"><table class="results-table" id="depTable"></table></div>
+          <div id="depEmpty" class="empty">No deposit requests yet.</div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Transactions</h3></div>
+          <div class="table-wrap"><table class="results-table" id="txTable"></table></div>
+          <div id="txEmpty" class="empty">No transactions yet.</div>
+        </div>
+      </section>
+
+      <!-- ============ ACCOUNT ============ -->
+      <section id="view-account" class="view hidden">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h3>Profile</h3></div>
+            <div class="summary-rows">
+              <div><span>Username</span><b id="accUsername">—</b></div>
+              <div><span>Role</span><b id="accRole">—</b></div>
+              <div><span>Email</span><b id="accEmail">—</b></div>
+              <div><span>Joined</span><b id="accJoined">—</b></div>
+              <div><span>Wallet balance</span><b id="accBalance">—</b></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Change password</h3></div>
+            <form id="passwordForm">
+              <div class="field"><label for="pwCur">Current password</label><input id="pwCur" type="password" autocomplete="current-password" required></div>
+              <div class="field"><label for="pwNew">New password</label><input id="pwNew" type="password" autocomplete="new-password" placeholder="at least 6 characters" required></div>
+              <div id="pwError" class="form-error hidden"></div>
+              <button type="submit" class="btn primary">Update password</button>
+            </form>
+          </div>
+        </div>
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h3>Refer &amp; earn</h3><span class="sub" id="refBonus"></span></div>
+            <div class="ref-box">
+              <div><div class="ref-label">Your referral code</div><div class="ref-code" id="refCode">—</div></div>
+              <button class="btn ghost sm" id="copyRefBtn">Copy code</button>
+            </div>
+            <div class="ref-box">
+              <div style="min-width:0"><div class="ref-label">Invite link</div><div class="ref-link" id="refLink">—</div></div>
+              <button class="btn ghost sm" id="copyRefLinkBtn">Copy link</button>
+            </div>
+            <div class="summary-rows" style="margin-top:12px">
+              <div><span>Friends joined</span><b id="refCount">0</b></div>
+              <div><span>Referral earnings</span><b id="refEarn" class="accent">₹0.00</b></div>
+            </div>
+            <div id="refList" class="ref-list"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Redeem gift code</h3></div>
+            <form id="giftForm">
+              <div class="field"><label for="giftCode">Gift code</label><input id="giftCode" type="text" placeholder="e.g. WELCOME50" maxlength="20" required style="text-transform:uppercase"></div>
+              <div id="giftError" class="form-error hidden"></div>
+              <button type="submit" class="btn primary">Redeem</button>
+            </form>
+            <div class="hint" style="margin-top:14px">Gift codes credit your wallet instantly. Each code can be used once per account, while claims last.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ ADMIN DASHBOARD ============ -->
+      <section id="view-admin-dashboard" class="view hidden">
+        <div class="stats six" id="dashStats"></div>
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h3>Recent orders</h3><button class="btn ghost sm" data-goto="admin-orders">View all</button></div>
+            <div class="table-wrap"><table class="results-table" id="dashOrders"></table></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Game performance</h3></div>
+            <div class="table-wrap"><table class="results-table" id="dashGames"></table></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ ADMIN GAMES ============ -->
+      <section id="view-admin-games" class="view hidden">
+        <div class="card mb">
+          <div class="card-head">
+            <h3 id="gameFormTitle">Add service</h3>
+            <button class="btn ghost sm" id="gameFormToggle">＋ New service</button>
+          </div>
+          <form id="gameForm" class="add-game hidden">
+            <input type="hidden" id="gfId">
+            <div class="field"><label for="gfName">Service name</label><input id="gfName" type="text" placeholder="e.g. 13L" maxlength="60" required></div>
+            <div class="field"><label for="gfCategory">Category</label><input id="gfCategory" type="text" placeholder="Gaming / Lottery / Demo" maxlength="30"></div>
+            <div class="field"><label for="gfUrl">Target URL</label><input id="gfUrl" type="text" placeholder="https://example.com" required></div>
+            <div class="field"><label for="gfSignup">Direct signup URL <span class="opt">(optional)</span></label><input id="gfSignup" type="text" placeholder="https://example.com/register"></div>
+            <div class="field"><label for="gfAdapter">Adapter</label><select id="gfAdapter"><option value="browser">Stealth browser (generic)</option><option value="13l">13L direct API</option></select></div>
+            <div class="field"><label for="gfPriceDiff">Price — different IP (₹ / signup)</label><input id="gfPriceDiff" type="number" min="0" step="0.01" value="2"></div>
+            <div class="field"><label for="gfPriceSame">Price — same IP (₹ / signup)</label><input id="gfPriceSame" type="number" min="0" step="0.01" value="1.5"></div>
+            <div class="field"><label for="gfNotes">Notes shown to users</label><input id="gfNotes" type="text" placeholder="Invite code needed, slider captcha, etc." maxlength="400"></div>
+            <div class="field checks">
+              <label class="check"><input id="gfInvite" type="checkbox" checked> Invitation code required</label>
+              <label class="check"><input id="gfEnabled" type="checkbox" checked> Enabled (visible to users)</label>
+            </div>
+            <div id="gfError" class="form-error hidden"></div>
+            <div class="form-actions"><button type="submit" class="btn primary" id="gfSubmit">Save service</button><button type="button" class="btn ghost" id="gfCancel">Cancel</button></div>
+          </form>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Services &amp; pricing</h3></div>
+          <div class="table-wrap"><table class="results-table" id="gamesTable"></table></div>
+        </div>
+      </section>
+
+      <!-- ============ ADMIN USERS ============ -->
+      <section id="view-admin-users" class="view hidden">
+        <div class="card">
+          <div class="card-head">
+            <h3>Users</h3>
+            <input id="userSearch" type="text" placeholder="Search username or email…" style="max-width:260px">
+          </div>
+          <div class="table-wrap"><table class="results-table" id="usersTable"></table></div>
+        </div>
+      </section>
+
+      <!-- ============ ADMIN DEPOSITS ============ -->
+      <section id="view-admin-deposits" class="view hidden">
+        <div class="card">
+          <div class="card-head"><h3>Deposit requests</h3><button class="btn ghost sm" id="refreshDeposits">Refresh</button></div>
+          <div class="table-wrap"><table class="results-table" id="adminDepTable"></table></div>
+        </div>
+      </section>
+
+      <!-- ============ ADMIN GIFTS ============ -->
+      <section id="view-admin-gifts" class="view hidden">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h3>Create gift code</h3></div>
+            <form id="giftCreateForm">
+              <div class="field"><label for="gcAmount">Amount (₹)</label><input id="gcAmount" type="number" min="1" step="1" placeholder="e.g. 25" required></div>
+              <div class="field"><label for="gcMax">Max claims</label><input id="gcMax" type="number" min="1" step="1" value="10" required></div>
+              <div class="field"><label for="gcCode">Custom code <span class="opt">(optional — auto-generated if empty)</span></label><input id="gcCode" type="text" placeholder="e.g. WELCOME25" maxlength="20"></div>
+              <div id="gcError" class="form-error hidden"></div>
+              <button type="submit" class="btn primary">Create code</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Gift codes</h3></div>
+            <div class="table-wrap"><table class="results-table" id="giftTable"></table></div>
+            <div id="giftEmpty" class="empty">No gift codes yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ ADMIN SETTINGS ============ -->
+      <section id="view-admin-settings" class="view hidden">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-head"><h3>Panel settings</h3></div>
+            <form id="settingsForm">
+              <div class="field"><label for="stSignupBonus">Welcome bonus (₹)</label><input id="stSignupBonus" type="number" min="0" step="1"></div>
+              <div class="field"><label for="stRefBonus">Referral bonus (₹)</label><input id="stRefBonus" type="number" min="0" step="1"></div>
+              <div class="field"><label for="stMinDep">Minimum deposit (₹)</label><input id="stMinDep" type="number" min="1" step="1"></div>
+              <div class="field"><label for="stPayNote">Payment instructions (shown on Wallet page)</label><textarea id="stPayNote" rows="3" maxlength="400"></textarea></div>
+              <label class="check"><input id="stRegOpen" type="checkbox"> New user registrations open</label>
+              <div id="stError" class="form-error hidden"></div>
+              <button type="submit" class="btn primary" style="margin-top:16px">Save settings</button>
+            </form>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Integrations</h3><span class="sub">configured via env vars</span></div>
+            <div class="summary-rows" id="integrationsList"></div>
+            <div class="hint" style="margin-top:14px">Secrets are read from environment variables on boot — set them in your Hugging Face Space settings (or <code>.env</code> locally): <code>DECODO_USERNAME</code>, <code>DECODO_PASSWORD</code>, <code>DECODO_COUNTRY</code>, <code>TWOCAPTCHA_API_KEY</code>, <code>ADMIN_USERNAME</code>, <code>ADMIN_PASSWORD</code>.</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>Latest transactions</h3><button class="btn ghost sm" id="refreshAdminTx">Refresh</button></div>
+          <div class="table-wrap"><table class="results-table" id="adminTxTable"></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ================= MODAL ================= -->
+  <div id="modalHost" class="overlay hidden">
+    <form id="modalForm" class="modal-card">
+      <h3 id="modalTitle"></h3>
+      <div id="modalBody"></div>
+      <div id="modalError" class="form-error hidden"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="modalCancel">Cancel</button>
+        <button type="submit" class="btn primary" id="modalConfirm">Confirm</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="toastHost" class="toast-host"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

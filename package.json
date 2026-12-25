@@ -1,0 +1,20 @@
+{
+  "name": "signup-panel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Signup automation panel - dashboard + stealth browser workers with rotating residential proxies",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "dev": "node --env-file-if-exists=.env --watch server.js",
+    "test": "node test/smoke.mjs"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "playwright": "^1.66.1",
+    "pngjs": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
