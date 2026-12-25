@@ -101,7 +101,7 @@ The smoke test spawns its own server on port `7899` with a throwaway `DATA_DIR`.
 
 ### Frontend on Vercel (optional split deployment)
 
-The SPA in `public/` can also be served from Vercel while the backend + worker stay on the Hugging Face Space. `vercel.json` serves `public/` as static files and reverse-proxies `/api/*` and `/shots/*` to `https://ravi35-signup-panel.hf.space` (cookies and downloads keep working because the browser only talks to the Vercel domain).
+The SPA in `public/` can also be served from Vercel while the backend + worker stay on the Hugging Face Space. `vercel.json` serves `public/` as static files and reverse-proxies `/api/*` and `/shots/*` to the backend Space (`https://ravi35-n8n2.hf.space` at the time of writing; the original `ravi35/signup-panel` Space was paused by HF's automated abuse scanner) (cookies and downloads keep working because the browser only talks to the Vercel domain).
 
 1. Import the GitHub repo at <https://vercel.com/new> (Framework Preset: **Other**, no build command needed — `vercel.json` sets `outputDirectory: "public"`).
 2. If your Space URL is different, edit the two `destination` URLs in `vercel.json`.

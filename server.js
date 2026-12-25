@@ -623,31 +623,41 @@ admin.post('/proxy/test', async (req, res) => {
   if (!px.configured) {
     return res.json({ ok: false, configured: false, proxy: px, error: px.available_provider ? 'Proxy is paused (PROXY_ENABLED=false)' : 'No residential proxy configured' });
   }
-  const session = newSessionId();
-  let proxy = null;
   const started = Date.now();
-  let ctx = null;
-  try {
-    proxy = await acquireProxy(session);
-    if (!proxy) {
-      return res.json({ ok: false, configured: true, proxy: px, error: px.provider === 'list' ? 'No alive free proxy found in the pool right now' : 'Proxy credentials incomplete', duration_ms: Date.now() - started });
+  // Free datacenter proxies are flaky: try up to 3 different IPs before giving up.
+  const attempts = px.provider === 'list' ? 3 : 1;
+  let last = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const session = newSessionId();
+    let proxy = null;
+    let ctx = null;
+    try {
+      proxy = await acquireProxy(session);
+      if (!proxy) {
+        last = { ok: false, configured: true, proxy: px, error: px.provider === 'list' ? 'No alive free proxy found in the pool right now' : 'Proxy credentials incomplete', attempt, duration_ms: Date.now() - started };
+        if (px.provider === 'list' && attempt < attempts) { await new Promise((r) => setTimeout(r, 600)); continue; }
+        return res.json(last);
+      }
+      ctx = await pwRequest.newContext({
+        proxy,
+        timeout: 30000,
+        ignoreHTTPSErrors: true,
+        userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36',
+      });
+      const r = await ctx.get('https://api.ipify.org?format=json', { timeout: 25000, failOnStatusCode: false });
+      const text = (await r.text()).slice(0, 400);
+      reportProxyResult(proxy, r.ok());
+      last = { ok: r.ok(), configured: true, status: r.status(), body: text, session, proxy: px, via: proxy.server.replace(/^https?:\/\//, ''), attempt, duration_ms: Date.now() - started };
+      if (r.ok() || attempt === attempts) return res.json(last);
+    } catch (err) {
+      reportProxyResult(proxy, false);
+      last = { ok: false, configured: true, error: String(err.message || err).slice(0, 300), session, proxy: px, via: proxy?.server?.replace(/^https?:\/\//, ''), attempt, duration_ms: Date.now() - started };
+      if (attempt === attempts) return res.json(last);
+    } finally {
+      try { await ctx?.dispose(); } catch {}
     }
-    ctx = await pwRequest.newContext({
-      proxy,
-      timeout: 30000,
-      ignoreHTTPSErrors: true,
-      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36',
-    });
-    const r = await ctx.get('https://api.ipify.org?format=json', { timeout: 25000, failOnStatusCode: false });
-    const text = (await r.text()).slice(0, 400);
-    reportProxyResult(proxy, r.ok());
-    res.json({ ok: r.ok(), configured: true, status: r.status(), body: text, session, proxy: px, via: proxy.server.replace(/^https?:\/\//, ''), duration_ms: Date.now() - started });
-  } catch (err) {
-    reportProxyResult(proxy, false);
-    res.json({ ok: false, configured: true, error: String(err.message || err).slice(0, 300), session, proxy: px, via: proxy?.server?.replace(/^https?:\/\//, ''), duration_ms: Date.now() - started });
-  } finally {
-    try { await ctx?.dispose(); } catch {}
   }
+  return res.json(last || { ok: false, configured: true, proxy: px, error: 'Proxy test failed', duration_ms: Date.now() - started });
 });
 
 admin.put('/settings', (req, res) => {
