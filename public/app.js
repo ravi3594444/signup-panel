@@ -230,9 +230,12 @@ function renderUserChip() {
   const cfg = state.config || {};
   const proxy = cfg.proxy || {};
   const proxyLabel = proxy.label || 'Residential';
-  $('#proxyBadge').textContent = proxy.configured ? `Proxy: ${proxyLabel}${proxy.country ? ' · ' + proxy.country.toUpperCase() : ''} · on` : 'Proxy: direct (not configured)';
+  const proxyPaused = !proxy.configured && Boolean(proxy.available_provider);
+  $('#proxyBadge').textContent = proxy.configured
+    ? `Proxy: ${proxyLabel}${proxy.country ? ' · ' + proxy.country.toUpperCase() : ''} · on`
+    : proxyPaused ? `Proxy: direct · ${proxyLabel} paused` : 'Proxy: direct (not configured)';
   const badges = [];
-  badges.push(`<div class="side-badge"><span><span class="dot ${proxy.configured ? 'on' : ''}"></span>Proxy</span><b>${proxy.configured ? esc(proxyLabel) : 'Direct'}</b></div>`);
+  badges.push(`<div class="side-badge"><span><span class="dot ${proxy.configured ? 'on' : ''}"></span>Proxy</span><b>${proxy.configured ? esc(proxyLabel) : proxyPaused ? 'Paused' : 'Direct'}</b></div>`);
   badges.push(`<div class="side-badge"><span><span class="dot ${cfg.two_captcha ? 'on' : ''}"></span>2Captcha</span><b>${cfg.two_captcha ? 'On' : 'Off'}</b></div>`);
   badges.push(`<div class="side-badge"><span><span class="dot on"></span>Workers</span><b>${cfg.concurrency || 2} parallel</b></div>`);
   $('#sideBadges').innerHTML = badges.join('');
@@ -395,7 +398,9 @@ function updateSummary() {
   $('#sumBal').textContent = money(bal);
   $('#sumSpeed').textContent = titleCase(state.speed);
   $('#sumEta').textContent = estimateEta(qty, state.speed);
-  $('#sumProxy').textContent = state.config?.proxy?.configured ? `${state.config.proxy.label || 'Residential'} residential${state.config.proxy.country ? ' · ' + state.config.proxy.country.toUpperCase() : ''}` : 'Direct (proxy not configured)';
+  $('#sumProxy').textContent = state.config?.proxy?.configured
+    ? `${state.config.proxy.label || 'Residential'} residential${state.config.proxy.country ? ' · ' + state.config.proxy.country.toUpperCase() : ''}`
+    : state.config?.proxy?.available_provider ? `Direct (${state.config.proxy.label} paused)` : 'Direct (proxy not configured)';
   $('#speedHint').textContent = `Delays between signups: ${ { slow: '16–32s', medium: '7–16s', fast: '2.5–6.5s' }[state.speed] }. Accounts are created in parallel up to ${state.config?.concurrency || 2} at a time.`;
   $('#qtyHint').textContent = `Signups run ${state.config?.concurrency || 2} at a time. Each account gets a random 10-digit mobile number and a random password.`;
 
@@ -1068,7 +1073,7 @@ async function loadAdminSettings() {
     $('#stPayNote').value = s.pay_note || '';
     $('#stRegOpen').checked = s.registrations_open !== false;
     $('#integrationsList').innerHTML = `
-      <div><span>Residential proxy</span><b style="color:${i.proxy.configured ? 'var(--green)' : 'var(--red)'}">${i.proxy.configured ? `${esc(i.proxy.label || 'Residential')} · ${esc(i.proxy.host)}:${esc(i.proxy.port)} · ${esc((i.proxy.country || 'any').toUpperCase())}` : 'Not configured (direct)'}</b></div>
+      <div><span>Residential proxy</span><b style="color:${i.proxy.configured ? 'var(--green)' : i.proxy.available_provider ? 'var(--amber)' : 'var(--red)'}">${i.proxy.configured ? `${esc(i.proxy.label || 'Residential')} · ${esc(i.proxy.host)}:${esc(i.proxy.port)} · ${esc((i.proxy.country || 'any').toUpperCase())}` : i.proxy.available_provider ? `Paused · ${esc(i.proxy.label || 'Residential')} credentials saved (PROXY_ENABLED=false → direct)` : 'Not configured (direct)'}</b></div>
       <div><span>2Captcha fallback</span><b style="color:${i.two_captcha ? 'var(--green)' : 'var(--muted)'}">${i.two_captcha ? 'Configured' : 'Not configured'}</b></div>
       <div><span>Worker concurrency</span><b>${esc(i.concurrency)}</b></div>
       <div><span>Max quantity / order</span><b>${esc(i.max_quantity)}</b></div>`;
