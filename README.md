@@ -197,7 +197,7 @@ Probed 2026-12-25 by opening every site and checking which API platform it runs 
 
 - **13L-platform — direct API adapter, verified live (4):** 13L, 92NOVA, 6E CLUB, MAAN WIN. Same signed `/api/Home/Captcha` + `/api/Home/Register` + local "Hold and slide" solver (`lib/adapters/thirteenl.js`); the adapter auto-detects `+91` vs `+92` numbering.
 - **92GAME / 6CLUB "webapi" platform — generic browser worker (19):** 92 GAME, 6 CLUB, 91 CLUB, BDG WIN, BHARAT CLUB, DAMAN GAME, DMFIRST, DMPLAY, DMWIN, GOA GAMES, IN999, JAI CLUB, KHEL VI, LOTTERY 7, OKWIN, RAXI WIN, SHREE WIN, TP PLAY, VEER GAME. The browser worker was verified end-to-end on 92 GAME (Vant register form, privacy checkbox, "Hold and slide" puzzle solved locally, register API called). They share one signed `/api/webapi` backend, so a future direct adapter could cover all of them.
-- **Other / unknown — generic browser worker (23):** 66 LOTTERY, 555S, 999D, BG678, Cokipl, EIPL, F777 Taurus, Lko ipl, MULLU WIN, PANDASORTE, T20 FUN (other platforms) plus 10 sites that answered Cloudflare HTTP 403 to probes (55 CLUB, 82 LOTTERY, BDG GAME, BIGMUMBAI, BOUNTY GAME, JALWA GAME, SIKKIM, TASHAN WIN, YAARWIN, YAAY WIN) and 2 whose catalog domain no longer resolves (KWG GAME, TITAN).
+- **Other / unknown — generic browser worker (23):** 66 LOTTERY, 555S, 999D, BG678, Cokipl, EIPL, F777 Taurus, Lko ipl, MULLU WIN, PANDASORTE, T20 FUN (other platforms) plus 10 sites that answered HTTP 403 (bot-protection) to automated probes (55 CLUB, 82 LOTTERY, BDG GAME, BIGMUMBAI, BOUNTY GAME, JALWA GAME, SIKKIM, TASHAN WIN, YAARWIN, YAAY WIN) and 2 whose catalog domain no longer resolves (KWG GAME, TITAN).
 
 ## Known limitations
 
