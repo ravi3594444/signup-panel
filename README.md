@@ -53,7 +53,7 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 
 ### Seeded data
 - Admin account from `ADMIN_USERNAME` / `ADMIN_PASSWORD` (default `admin` / `admin123` — **change it**).
-- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L** and **92NOVA** (same API platform) use the direct adapter (invite e.g. `123456`, with browser fallback if the direct call fails), the other 44 sites use the generic stealth-browser worker and can be edited/disabled in Admin → Games & Pricing. Admin → Settings → Integrations has a **Test residential proxy** button.
+- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L, 92NOVA, 6E CLUB and MAAN WIN** use the direct API adapter (invite e.g. `123456`, with browser fallback if the direct call fails), the other 42 sites use the generic stealth-browser worker and can be edited/disabled in Admin → Games & Pricing. Admin → Settings → Integrations has a **Test residential proxy** button.
 - Settings: ₹10 welcome bonus, ₹5 referral bonus, ₹10 minimum deposit.
 
 ---
@@ -106,6 +106,7 @@ The SPA in `public/` can also be served from Vercel while the backend + worker s
 1. Import the GitHub repo at <https://vercel.com/new> (Framework Preset: **Other**, no build command needed — `vercel.json` sets `outputDirectory: "public"`).
 2. If your Space URL is different, edit the two `destination` URLs in `vercel.json`.
 3. If your Vercel account is connected to the repo, every push deploys the frontend automatically.
+4. If the generated deployment URL shows Vercel's login screen, disable **Deployment Protection → Vercel Authentication** in the Vercel project settings (or use the project's production alias such as `https://<project>.vercel.app`).
 
 ### Docker locally
 
@@ -127,6 +128,12 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `MAX_QUANTITY` | `100` | Max quantity per order (1–200) |
 | `HEADLESS` | `true` | Browser worker visibility |
 | `PROXY_ENABLED` | `true` | Set `false` to bypass proxies and connect directly without deleting credentials |
+| `PROXY_PROVIDER` | `auto` | `auto` (Decodo > ScrapeOps > free list), `decodo`, `scrapeops`, `list` (free public datacenter proxies) or `none` |
+| `FREE_PROXY_LIST_URL` | built-in public lists | Comma/space separated list URLs (`ip:port` or `http://ip:port` lines) for the free datacenter pool |
+| `FREE_PROXY_LIST` | — | Inline `ip:port,ip:port` list |
+| `FREE_PROXY_COUNTRY` | empty (any) | Two-letter country filter for the free pool (e.g. `IN`) |
+| `FREE_PROXY_POOL_SIZE` / `FREE_PROXY_MAX_CHECK` | `10` / `120` | Working proxies kept in the pool / candidates health-checked per refresh |
+| `FREE_PROXY_TIMEOUT_MS` / `FREE_PROXY_REFRESH_MINUTES` | `4000` / `10` | Per-proxy health-check timeout / pool refresh interval |
 | `SCRAPEOPS_API_KEY` | — | ScrapeOps residential proxy aggregator (password of proxy `residential-proxy.scrapeops.io:8181`) |
 | `SCRAPEOPS_COUNTRY` / `SCRAPEOPS_SESSION_MINUTES` | `in` / `10` | ScrapeOps geotargeting + sticky session timeout |
 | `DECODO_HOST` / `DECODO_PORT` | `gate.decodo.com` / `7000` | Residential gateway |
@@ -151,7 +158,8 @@ lib/
   auth.js                  cookie sessions, requireAuth/requireAdmin
   wallet.js                adjustBalance + transactions ledger
   queue.js                 order queue, billing/refunds, recover on boot
-  proxy.js                 residential proxy builder/summary (ScrapeOps / Decodo)
+  proxy.js                 residential proxy builder/summary (ScrapeOps / Decodo / free list)
+  proxyPool.js             free datacenter proxy pool: fetch lists, health-check, rotate, refill
   human.js                 random phone/password/hex, sleep/rand helpers
   stealth.js               stealth Chromium context/init script
   captcha.js               puzzle solver (NCC gradient+luminance), simple slider, 2Captcha
@@ -182,6 +190,14 @@ Money is stored in **paise** (integers). `orders?all=1` returns every order for 
 
 - **Generic site**: Admin → Games & Pricing → Add service, set URL, optional direct signup URL, adapter `browser`, prices, invite requirement, notes. The worker fills common phone/password/confirm/invite inputs (English + Persian labels), tries sliders/puzzle captchas, submits, and classifies the result from page text/URL.
 - **Direct API site**: mirror `lib/adapters/thirteenl.js` (request signing, captcha fetch + `computePuzzleShift`, register call, JWT/JSON parse), register it in `lib/queue.js` (`runAdapterForOrder`) and add the adapter id to the admin game form/server validation. Direct adapters are 10–20× faster and far more reliable than browser automation.
+
+## Site automation coverage (46-site catalog)
+
+Probed 2026-12-25 by opening every site and checking which API platform it runs on:
+
+- **13L-platform — direct API adapter, verified live (4):** 13L, 92NOVA, 6E CLUB, MAAN WIN. Same signed `/api/Home/Captcha` + `/api/Home/Register` + local "Hold and slide" solver (`lib/adapters/thirteenl.js`); the adapter auto-detects `+91` vs `+92` numbering.
+- **92GAME / 6CLUB "webapi" platform — generic browser worker (19):** 92 GAME, 6 CLUB, 91 CLUB, BDG WIN, BHARAT CLUB, DAMAN GAME, DMFIRST, DMPLAY, DMWIN, GOA GAMES, IN999, JAI CLUB, KHEL VI, LOTTERY 7, OKWIN, RAXI WIN, SHREE WIN, TP PLAY, VEER GAME. The browser worker was verified end-to-end on 92 GAME (Vant register form, privacy checkbox, "Hold and slide" puzzle solved locally, register API called). They share one signed `/api/webapi` backend, so a future direct adapter could cover all of them.
+- **Other / unknown — generic browser worker (23):** 66 LOTTERY, 555S, 999D, BG678, Cokipl, EIPL, F777 Taurus, Lko ipl, MULLU WIN, PANDASORTE, T20 FUN (other platforms) plus 10 sites that answered Cloudflare HTTP 403 to probes (55 CLUB, 82 LOTTERY, BDG GAME, BIGMUMBAI, BOUNTY GAME, JALWA GAME, SIKKIM, TASHAN WIN, YAARWIN, YAAY WIN) and 2 whose catalog domain no longer resolves (KWG GAME, TITAN).
 
 ## Known limitations
 

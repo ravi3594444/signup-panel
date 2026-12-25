@@ -231,8 +231,11 @@ function renderUserChip() {
   const proxy = cfg.proxy || {};
   const proxyLabel = proxy.label || 'Residential';
   const proxyPaused = !proxy.configured && Boolean(proxy.available_provider);
+  const proxyIsList = proxy.provider === 'list';
+  const proxyCountry = proxy.country && proxy.country !== 'any' ? ` · ${proxy.country.toUpperCase()}` : '';
+  const proxyLive = proxyIsList && proxy.pool_alive !== undefined ? ` · ${proxy.pool_alive} live` : '';
   $('#proxyBadge').textContent = proxy.configured
-    ? `Proxy: ${proxyLabel}${proxy.country ? ' · ' + proxy.country.toUpperCase() : ''} · on`
+    ? `Proxy: ${proxyLabel}${proxyIsList ? proxyLive : proxyCountry} · on`
     : proxyPaused ? `Proxy: direct · ${proxyLabel} paused` : 'Proxy: direct (not configured)';
   const badges = [];
   badges.push(`<div class="side-badge"><span><span class="dot ${proxy.configured ? 'on' : ''}"></span>Proxy</span><b>${proxy.configured ? esc(proxyLabel) : proxyPaused ? 'Paused' : 'Direct'}</b></div>`);
@@ -398,9 +401,12 @@ function updateSummary() {
   $('#sumBal').textContent = money(bal);
   $('#sumSpeed').textContent = titleCase(state.speed);
   $('#sumEta').textContent = estimateEta(qty, state.speed);
-  $('#sumProxy').textContent = state.config?.proxy?.configured
-    ? `${state.config.proxy.label || 'Residential'} residential${state.config.proxy.country ? ' · ' + state.config.proxy.country.toUpperCase() : ''}`
-    : state.config?.proxy?.available_provider ? `Direct (${state.config.proxy.label} paused)` : 'Direct (proxy not configured)';
+  const px = state.config?.proxy || {};
+  $('#sumProxy').textContent = px.configured
+    ? (px.provider === 'list'
+      ? `${px.label || 'Free datacenter pool'}${px.pool_alive !== undefined ? ` (${px.pool_alive} live IPs)` : ''}`
+      : `${px.label || 'Residential'} residential${px.country && px.country !== 'any' ? ' · ' + px.country.toUpperCase() : ''}`)
+    : px.available_provider ? `Direct (${px.label} paused)` : 'Direct (proxy not configured)';
   $('#speedHint').textContent = `Delays between signups: ${ { slow: '16–32s', medium: '7–16s', fast: '2.5–6.5s' }[state.speed] }. Accounts are created in parallel up to ${state.config?.concurrency || 2} at a time.`;
   $('#qtyHint').textContent = `Signups run ${state.config?.concurrency || 2} at a time. Each account gets a random 10-digit mobile number and a random password.`;
 
@@ -1072,8 +1078,17 @@ async function loadAdminSettings() {
     $('#stMinDep').value = (s.min_deposit_paise / 100).toString();
     $('#stPayNote').value = s.pay_note || '';
     $('#stRegOpen').checked = s.registrations_open !== false;
+    const px = i.proxy || {};
+    let pxText;
+    if (px.configured && px.provider === 'list') {
+      pxText = `${esc(px.label || 'Free datacenter pool')} · ${esc(px.pool_alive ?? 0)} alive / ${esc(px.pool_tested ?? 0)} tested${px.pool_last_refresh_at ? ' · refreshed ' + esc(new Date(px.pool_last_refresh_at).toLocaleTimeString()) : ''}${px.country && px.country !== 'any' ? ` · ${esc(px.country.toUpperCase())} only` : ''}`;
+    } else if (px.configured) {
+      pxText = `${esc(px.label || 'Residential')} · ${esc(px.host)}:${esc(px.port)} · ${esc((px.country || 'any').toUpperCase())}`;
+    } else if (px.available_provider) {
+      pxText = `Paused · ${esc(px.label || 'Residential')} credentials saved (PROXY_ENABLED=false → direct)`;
+    } else pxText = 'Not configured (direct)';
     $('#integrationsList').innerHTML = `
-      <div><span>Residential proxy</span><b style="color:${i.proxy.configured ? 'var(--green)' : i.proxy.available_provider ? 'var(--amber)' : 'var(--red)'}">${i.proxy.configured ? `${esc(i.proxy.label || 'Residential')} · ${esc(i.proxy.host)}:${esc(i.proxy.port)} · ${esc((i.proxy.country || 'any').toUpperCase())}` : i.proxy.available_provider ? `Paused · ${esc(i.proxy.label || 'Residential')} credentials saved (PROXY_ENABLED=false → direct)` : 'Not configured (direct)'}</b></div>
+      <div><span>Residential proxy</span><b style="color:${px.configured ? 'var(--green)' : px.available_provider ? 'var(--amber)' : 'var(--red)'}">${pxText}</b></div>
       <div><span>2Captcha fallback</span><b style="color:${i.two_captcha ? 'var(--green)' : 'var(--muted)'}">${i.two_captcha ? 'Configured' : 'Not configured'}</b></div>
       <div><span>Worker concurrency</span><b>${esc(i.concurrency)}</b></div>
       <div><span>Max quantity / order</span><b>${esc(i.max_quantity)}</b></div>`;

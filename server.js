@@ -1,13 +1,14 @@
 import path from 'node:path';
 import express from 'express';
-import { config, ROOT_DIR, proxyConfigured } from './lib/config.js';
+import { config, ROOT_DIR, proxyConfigured, proxyProvider } from './lib/config.js';
 import { db, loadDB, saveDB, flushDB, shotsDirPath, defaultSettings } from './lib/store.js';
 import { hashPassword, verifyPassword, newId, randomCode } from './lib/password.js';
 import {
   attachUser, requireAuth, requireAdmin, createSession, destroySession, publicUser,
 } from './lib/auth.js';
 import { adjustBalance, publicTx } from './lib/wallet.js';
-import { buildProxy, newSessionId, proxySummary } from './lib/proxy.js';
+import { acquireProxy, reportProxyResult, newSessionId, proxySummary } from './lib/proxy.js';
+import { startProxyPoolKeeper } from './lib/proxyPool.js';
 import { request as pwRequest } from 'playwright';
 import {
   createOrder, cancelOrder, getOrder, listOrders, recoverInterruptedOrders,
@@ -623,20 +624,27 @@ admin.post('/proxy/test', async (req, res) => {
     return res.json({ ok: false, configured: false, proxy: px, error: px.available_provider ? 'Proxy is paused (PROXY_ENABLED=false)' : 'No residential proxy configured' });
   }
   const session = newSessionId();
-  const proxy = buildProxy(session);
+  let proxy = null;
   const started = Date.now();
   let ctx = null;
   try {
+    proxy = await acquireProxy(session);
+    if (!proxy) {
+      return res.json({ ok: false, configured: true, proxy: px, error: px.provider === 'list' ? 'No alive free proxy found in the pool right now' : 'Proxy credentials incomplete', duration_ms: Date.now() - started });
+    }
     ctx = await pwRequest.newContext({
       proxy,
       timeout: 30000,
+      ignoreHTTPSErrors: true,
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36',
     });
     const r = await ctx.get('https://api.ipify.org?format=json', { timeout: 25000, failOnStatusCode: false });
     const text = (await r.text()).slice(0, 400);
-    res.json({ ok: r.ok(), configured: true, status: r.status(), body: text, session, proxy: px, duration_ms: Date.now() - started });
+    reportProxyResult(proxy, r.ok());
+    res.json({ ok: r.ok(), configured: true, status: r.status(), body: text, session, proxy: px, via: proxy.server.replace(/^https?:\/\//, ''), duration_ms: Date.now() - started });
   } catch (err) {
-    res.json({ ok: false, configured: true, error: String(err.message || err).slice(0, 300), session, proxy: px, duration_ms: Date.now() - started });
+    reportProxyResult(proxy, false);
+    res.json({ ok: false, configured: true, error: String(err.message || err).slice(0, 300), session, proxy: px, via: proxy?.server?.replace(/^https?:\/\//, ''), duration_ms: Date.now() - started });
   } finally {
     try { await ctx?.dispose(); } catch {}
   }
@@ -693,7 +701,11 @@ recoverInterruptedOrders();
 const server = app.listen(config.port, '0.0.0.0', () => {
   console.log(`[server] panel listening on http://0.0.0.0:${config.port}`);
   const px = proxySummary();
-  console.log(`[server] proxy: ${px.configured ? `${px.label} (${px.host}:${px.port}) country=${px.country || 'any'}` : 'NOT configured (direct connections)'} | 2captcha: ${config.twoCaptchaKey ? 'on' : 'off'} | concurrency: ${config.concurrency} | admin: ${config.adminUsername}`);
+  const pxDesc = px.configured
+    ? (px.provider === 'list' ? `${px.label} (public proxy lists)` : `${px.label} (${px.host}:${px.port}) country=${px.country || 'any'}`)
+    : 'NOT configured (direct connections)';
+  console.log(`[server] proxy: ${pxDesc} | 2captcha: ${config.twoCaptchaKey ? 'on' : 'off'} | concurrency: ${config.concurrency} | admin: ${config.adminUsername}`);
+  if (config.proxyEnabled && proxyProvider() === 'list') startProxyPoolKeeper();
 });
 
 function shutdown(signal) {
