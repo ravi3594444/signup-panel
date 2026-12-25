@@ -7,7 +7,8 @@ import {
   attachUser, requireAuth, requireAdmin, createSession, destroySession, publicUser,
 } from './lib/auth.js';
 import { adjustBalance, publicTx } from './lib/wallet.js';
-import { proxySummary } from './lib/proxy.js';
+import { buildProxy, newSessionId, proxySummary } from './lib/proxy.js';
+import { request as pwRequest } from 'playwright';
 import {
   createOrder, cancelOrder, getOrder, listOrders, recoverInterruptedOrders,
 } from './lib/queue.js';
@@ -614,6 +615,31 @@ admin.get('/settings', (req, res) => {
     settings: publicSettings(),
     integrations: { proxy: proxySummary(), two_captcha: Boolean(config.twoCaptchaKey), concurrency: config.concurrency, max_quantity: config.maxQuantity },
   });
+});
+
+admin.post('/proxy/test', async (req, res) => {
+  const px = proxySummary();
+  if (!px.configured) {
+    return res.json({ ok: false, configured: false, proxy: px, error: px.available_provider ? 'Proxy is paused (PROXY_ENABLED=false)' : 'No residential proxy configured' });
+  }
+  const session = newSessionId();
+  const proxy = buildProxy(session);
+  const started = Date.now();
+  let ctx = null;
+  try {
+    ctx = await pwRequest.newContext({
+      proxy,
+      timeout: 30000,
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/161.0.0.0 Safari/537.36',
+    });
+    const r = await ctx.get('https://api.ipify.org?format=json', { timeout: 25000, failOnStatusCode: false });
+    const text = (await r.text()).slice(0, 400);
+    res.json({ ok: r.ok(), configured: true, status: r.status(), body: text, session, proxy: px, duration_ms: Date.now() - started });
+  } catch (err) {
+    res.json({ ok: false, configured: true, error: String(err.message || err).slice(0, 300), session, proxy: px, duration_ms: Date.now() - started });
+  } finally {
+    try { await ctx?.dispose(); } catch {}
+  }
 });
 
 admin.put('/settings', (req, res) => {

@@ -1107,6 +1107,26 @@ $('#settingsForm').addEventListener('submit', async (e) => {
 
 $('#refreshAdminTx').addEventListener('click', loadAdminSettings);
 $('#refreshDeposits').addEventListener('click', loadAdminDeposits);
+$('#testProxyBtn').addEventListener('click', async () => {
+  const out = $('#testProxyResult');
+  out.style.color = 'var(--muted)';
+  out.textContent = 'Testing proxy…';
+  try {
+    const r = await api('/api/admin/proxy/test', { method: 'POST', body: {} });
+    if (r.ok) {
+      let ip = '';
+      try { ip = JSON.parse(r.body).ip || ''; } catch { ip = String(r.body || '').slice(0, 60); }
+      out.style.color = 'var(--green)';
+      out.textContent = `Working ✔ exit IP ${ip} (${r.proxy.label} · ${r.duration_ms} ms)`;
+    } else {
+      out.style.color = 'var(--red)';
+      out.textContent = `Failed — ${r.error || `HTTP ${r.status}: ${String(r.body || '').slice(0, 120)}`}`;
+    }
+  } catch (err) {
+    out.style.color = 'var(--red)';
+    out.textContent = 'Failed — ' + err.message;
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* Modal wiring + init                                                */
