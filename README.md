@@ -53,7 +53,7 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 
 ### Seeded data
 - Admin account from `ADMIN_USERNAME` / `ADMIN_PASSWORD` (default `admin` / `admin123` — **change it**).
-- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L** uses the direct adapter (invite e.g. `123456`), the other 45 sites use the generic stealth-browser worker and can be edited/disabled in Admin → Games & Pricing.
+- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L** and **92NOVA** (same API platform) use the direct adapter (invite e.g. `123456`, with browser fallback if the direct call fails), the other 44 sites use the generic stealth-browser worker and can be edited/disabled in Admin → Games & Pricing. Admin → Settings → Integrations has a **Test residential proxy** button.
 - Settings: ₹10 welcome bonus, ₹5 referral bonus, ₹10 minimum deposit.
 
 ---
@@ -172,7 +172,7 @@ Public: `GET /api/health`, `GET /api/config`, `POST /api/auth/register`, `POST /
 
 User (cookie session): `GET /api/auth/me`, `POST /api/auth/password`, `GET /api/games`, `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel`, `GET /api/orders/:id/download`, `GET /api/wallet`, `POST /api/wallet/deposit`, `GET /api/referrals`, `POST /api/gift/redeem`.
 
-Admin: `GET /api/admin/stats`, `GET|POST /api/admin/games`, `PUT|DELETE /api/admin/games/:id`, `GET /api/admin/users`, `POST /api/admin/users/:id/credit|role|toggle`, `GET /api/admin/deposits`, `POST /api/admin/deposits/:id/approve|reject`, `GET|POST /api/admin/gift-codes`, `DELETE /api/admin/gift-codes/:id`, `GET /api/admin/transactions`, `GET|PUT /api/admin/settings`.
+Admin: `GET /api/admin/stats`, `GET|POST /api/admin/games`, `PUT|DELETE /api/admin/games/:id`, `GET /api/admin/users`, `POST /api/admin/users/:id/credit|role|toggle`, `GET /api/admin/deposits`, `POST /api/admin/deposits/:id/approve|reject`, `GET|POST /api/admin/gift-codes`, `DELETE /api/admin/gift-codes/:id`, `GET /api/admin/transactions`, `GET|PUT /api/admin/settings`, `POST /api/admin/proxy/test` (fetches `api.ipify.org` through a fresh sticky residential session and returns the exit IP or the proxy error).
 
 Money is stored in **paise** (integers). `orders?all=1` returns every order for admins and stays scoped to the caller otherwise.
 
@@ -190,3 +190,4 @@ Money is stored in **paise** (integers). `orders?all=1` returns every order for 
 - Deposits are manual (UPI/bank/USDT + UTR, admin approves); no payment gateway.
 - JSON store is single-process (fine for one Space instance); attach persistent storage to survive rebuilds.
 - 13L's invitation code must be valid for the account to be useful; any code accepted by the API is passed through.
+- ScrapeOps returns HTTP 403 with `To use the ScrapeOps Proxy you must confirm your email address…` until the account's email is confirmed; the queue falls back to a direct connection for that job (and Admin → Settings → Integrations → **Test residential proxy** shows the exact error body).
