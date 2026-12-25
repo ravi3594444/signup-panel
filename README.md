@@ -53,7 +53,7 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 
 ### Seeded data
 - Admin account from `ADMIN_USERNAME` / `ADMIN_PASSWORD` (default `admin` / `admin123` — **change it**).
-- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) and **13L** (direct adapter, ₹2.00 / ₹1.50, invite required e.g. `123456`).
+- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L** uses the direct adapter (invite e.g. `123456`), the other 45 sites use the generic stealth-browser worker and can be edited/disabled in Admin → Games & Pricing.
 - Settings: ₹10 welcome bonus, ₹5 referral bonus, ₹10 minimum deposit.
 
 ---
@@ -146,6 +146,7 @@ server.js                  Express app: auth, user, admin APIs, static, SPA
 lib/
   config.js                env parsing
   store.js                 JSON DB load/save/migration, seeds, settings
+  catalog.js               Zenvix-style 46-site service catalog (prices in paise)
   password.js              scrypt hashing, ids, codes
   auth.js                  cookie sessions, requireAuth/requireAdmin
   wallet.js                adjustBalance + transactions ledger
