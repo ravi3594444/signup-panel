@@ -53,7 +53,7 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 
 ### Seeded data
 - Admin account from `ADMIN_USERNAME` / `ADMIN_PASSWORD` (default `admin` / `admin123` — **change it**).
-- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L, 92NOVA, 6E CLUB and MAAN WIN** use the direct API adapter (invite e.g. `123456`, with browser fallback if the direct call fails), the other 42 sites use the generic stealth-browser worker and can be edited/disabled in Admin → Games & Pricing. Admin → Settings → Integrations has a **Test residential proxy** button.
+- Services: **Demo Site (local test)** (browser, ₹1.00 / ₹0.80) plus the 46-site Zenvix-style catalog (`lib/catalog.js`) with its pricing — **13L, 92NOVA, 6E CLUB and MAAN WIN** use the `13l` direct API adapter, the **19 sites of the 92GAME/6CLUB "webapi" family** use the `webapi` direct API adapter (both with automatic browser fallback), the other 23 sites use the generic stealth-browser worker; everything is editable in Admin → Games & Pricing. Admin → Settings → Integrations has a **Test residential proxy** button.
 - Settings: ₹10 welcome bonus, ₹5 referral bonus, ₹10 minimum deposit.
 
 ---
@@ -165,7 +165,8 @@ lib/
   captcha.js               puzzle solver (NCC gradient+luminance), simple slider, 2Captcha
   browser.js               shared Chromium instance
   signupWorker.js          generic browser worker
-  adapters/thirteenl.js    13l.bet direct API adapter
+  adapters/thirteenl.js    13l.bet direct API adapter (13L platform: 4 sites)
+  adapters/webapi.js       92GAME/6CLUB webapi direct API adapter (19 sites)
   demo.js                  /demo fake signup target
   db.json                  (runtime) users, sessions, games, orders, deposits, gift_codes, transactions, settings
 public/                    SPA (index.html, styles.css, app.js)
@@ -196,8 +197,8 @@ Money is stored in **paise** (integers). `orders?all=1` returns every order for 
 Probed 2026-12-25 by opening every site and checking which API platform it runs on:
 
 - **13L-platform — direct API adapter, verified live (4):** 13L, 92NOVA, 6E CLUB, MAAN WIN. Same signed `/api/Home/Captcha` + `/api/Home/Register` + local "Hold and slide" solver (`lib/adapters/thirteenl.js`); the adapter auto-detects `+91` vs `+92` numbering.
-- **92GAME / 6CLUB "webapi" platform — generic browser worker (19):** 92 GAME, 6 CLUB, 91 CLUB, BDG WIN, BHARAT CLUB, DAMAN GAME, DMFIRST, DMPLAY, DMWIN, GOA GAMES, IN999, JAI CLUB, KHEL VI, LOTTERY 7, OKWIN, RAXI WIN, SHREE WIN, TP PLAY, VEER GAME. The browser worker was verified end-to-end on 92 GAME (Vant register form, privacy checkbox, "Hold and slide" puzzle solved locally, register API called). They share one signed `/api/webapi` backend, so a future direct adapter could cover all of them.
-- **Other / unknown — generic browser worker (23):** 66 LOTTERY, 555S, 999D, BG678, Cokipl, EIPL, F777 Taurus, Lko ipl, MULLU WIN, PANDASORTE, T20 FUN (other platforms) plus 10 sites that answered HTTP 403 (bot-protection) to automated probes (55 CLUB, 82 LOTTERY, BDG GAME, BIGMUMBAI, BOUNTY GAME, JALWA GAME, SIKKIM, TASHAN WIN, YAARWIN, YAAY WIN) and 2 whose catalog domain no longer resolves (KWG GAME, TITAN).
+- **92GAME / 6CLUB "webapi" platform — direct `webapi` API adapter (19):** 92 GAME, 6 CLUB, 91 CLUB, BDG WIN, BHARAT CLUB, DAMAN GAME, DMFIRST, DMPLAY, DMWIN, GOA GAMES, IN999, JAI CLUB, KHEL VI, LOTTERY 7, OKWIN, RAXI WIN, SHREE WIN, TP PLAY, VEER GAME. Flow: signed `RegisterState` → `Captcha` (same "Hold and slide" puzzle solved locally) → signed `Register` (username, pwd, invitecode, captchaId, track). Verified end-to-end on 16 sites up to the inviter check (`Invitor Not Existed` for the dummy code `123456` — i.e. signature + captcha/track accepted; a valid invite code completes it). BHARAT CLUB, DAMAN GAME and DMWIN often answer HTTP 403 to the API host and fall back to the browser worker automatically. 92 GAME needs the `+92` phone prefix; the rest use `+91` (adapter auto-switches on "Phone number is wrong").
+- **Other / unknown — generic browser worker (23):** 66 LOTTERY, 555S, 999D, BG678, Cokipl, EIPL, F777 Taurus, Lko ipl, MULLU WIN, PANDASORTE, T20 FUN (different platforms — not the 13L or webapi APIs) plus 10 sites that answered HTTP 403 (bot-protection) to automated probes (55 CLUB, 82 LOTTERY, BDG GAME, BIGMUMBAI, BOUNTY GAME, JALWA GAME, SIKKIM, TASHAN WIN, YAARWIN, YAAY WIN) and 2 whose catalog domain no longer resolves (KWG GAME, TITAN).
 
 ## Known limitations
 

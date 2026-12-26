@@ -456,8 +456,18 @@ function validateGamePayload(body, { partial = false } = {}) {
   if (!partial || has('category')) out.category = String(body.category || 'General').trim().slice(0, 30) || 'General';
   if (!partial || has('adapter')) {
     const a = String(body.adapter || 'browser');
-    if (!['browser', '13l'].includes(a)) return { error: 'Adapter must be "browser" or "13l".' };
+    if (!['browser', '13l', 'webapi'].includes(a)) return { error: 'Adapter must be "browser", "13l" or "webapi".' };
     out.adapter = a;
+  }
+  if (!partial || has('api_origin')) {
+    const raw = String(body.api_origin || '').trim();
+    if (raw) {
+      try {
+        const u = new URL(raw);
+        if (!/^https?:$/.test(u.protocol)) throw new Error('bad');
+        out.api_origin = u.origin;
+      } catch { return { error: 'API origin must be a valid http(s) URL.' }; }
+    } else out.api_origin = '';
   }
   for (const key of ['price_different_paise', 'price_same_paise']) {
     if (!partial || has(key)) {

@@ -869,6 +869,7 @@ function openGameForm(game) {
   $('#gfUrl').value = game?.url || '';
   $('#gfSignup').value = game?.signup_url || '';
   $('#gfAdapter').value = game?.adapter || 'browser';
+  $('#gfApiOrigin').value = game?.api_origin || '';
   $('#gfPriceDiff').value = game ? (game.price_different_paise / 100).toFixed(2).replace(/\.00$/, '') : '2';
   $('#gfPriceSame').value = game ? (game.price_same_paise / 100).toFixed(2).replace(/\.00$/, '') : '1.5';
   $('#gfNotes').value = game?.notes || '';
@@ -891,6 +892,7 @@ $('#gameForm').addEventListener('submit', async (e) => {
     url: $('#gfUrl').value.trim(),
     signup_url: $('#gfSignup').value.trim(),
     adapter: $('#gfAdapter').value,
+    api_origin: $('#gfApiOrigin').value.trim(),
     price_different_paise: Math.round((Number($('#gfPriceDiff').value) || 0) * 100),
     price_same_paise: Math.round((Number($('#gfPriceSame').value) || 0) * 100),
     notes: $('#gfNotes').value.trim(),
