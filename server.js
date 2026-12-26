@@ -12,7 +12,7 @@ import { acquireProxy, reportProxyResult, newSessionId, proxySummary } from './l
 import { startProxyPoolKeeper } from './lib/proxyPool.js';
 import { request as pwRequest } from 'playwright';
 import {
-  createOrder, cancelOrder, getOrder, listOrders, recoverInterruptedOrders,
+  createOrder, cancelOrder, getOrder, listOrders, recoverInterruptedOrders, setConcurrency,
 } from './lib/queue.js';
 import { registerDemoRoutes } from './lib/demo.js';
 import { closeBrowser } from './lib/browser.js';
@@ -177,6 +177,8 @@ function publicSettings() {
     min_deposit_paise: s.min_deposit_paise || 1000,
     pay_note: s.pay_note || '',
     pay_qr: s.pay_qr || '',
+    worker_concurrency: s.worker_concurrency || 0,
+    browser_light: s.browser_light !== false,
   };
 }
 
@@ -703,6 +705,15 @@ admin.put('/settings', (req, res) => {
     if (raw.length > 1_500_000) return res.status(400).json({ error: 'Payment QR image is too large — use an image under ~1 MB.' });
     s.pay_qr = raw;
   }
+  if (body.worker_concurrency !== undefined) {
+    const n = Math.floor(Number(body.worker_concurrency));
+    if (!Number.isFinite(n) || n < 1 || n > 16) return res.status(400).json({ error: 'Worker concurrency must be a whole number between 1 and 16.' });
+    s.worker_concurrency = setConcurrency(n);
+  }
+  if (body.browser_light !== undefined) {
+    s.browser_light = Boolean(body.browser_light);
+    config.browserLight = s.browser_light;
+  }
   saveDB();
   res.json({ settings: publicSettings() });
 });
@@ -732,6 +743,8 @@ app.use((err, req, res, next) => {
 /* ------------------------------------------------------------------ */
 
 await loadDB();
+if (Number(db.settings.worker_concurrency) >= 1) setConcurrency(db.settings.worker_concurrency);
+if (db.settings.browser_light === false) config.browserLight = false;
 recoverInterruptedOrders();
 
 const server = app.listen(config.port, '0.0.0.0', () => {

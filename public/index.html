@@ -531,6 +531,12 @@
                 </div>
                 <div id="stPayQrError" class="form-error hidden"></div>
               </div>
+              <div class="field">
+                <label for="stWorkers">Workers at once <span class="opt">(browser + API jobs running in parallel, 1–16)</span></label>
+                <input id="stWorkers" type="number" min="1" max="16" step="1">
+                <div class="hint">Each browser worker loads one Chromium (~400–500 MB RAM). Direct-API sites use almost no RAM. Takes effect immediately for running and new orders.</div>
+              </div>
+              <label class="check"><input id="stBrowserLight" type="checkbox"> Light browser mode — skip images, fonts &amp; media (saves mobile data, captcha images still load)</label>
               <label class="check"><input id="stRegOpen" type="checkbox"> New user registrations open</label>
               <div id="stError" class="form-error hidden"></div>
               <button type="submit" class="btn primary" style="margin-top:16px">Save settings</button>

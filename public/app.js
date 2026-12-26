@@ -1361,6 +1361,8 @@ async function loadAdminSettings() {
     showError($('#stPayQrError'), '');
     renderAdminPayQr();
     $('#stRegOpen').checked = s.registrations_open !== false;
+    $('#stWorkers').value = String(i.concurrency || s.worker_concurrency || 2);
+    $('#stBrowserLight').checked = s.browser_light !== false;
     const dbInfo = i.database || {};
     const dbText = dbInfo.configured
       ? `${titleCase(dbInfo.backend)} (${esc(dbInfo.table || 'panel_store')}) · connected`
@@ -1399,10 +1401,13 @@ $('#settingsForm').addEventListener('submit', async (e) => {
         pay_note: $('#stPayNote').value.trim(),
         pay_qr: $('#stPayQrUrl').value.trim() || adminPayQr || '',
         registrations_open: $('#stRegOpen').checked,
+        worker_concurrency: Math.round(Number($('#stWorkers').value) || 0) || undefined,
+        browser_light: $('#stBrowserLight').checked,
       },
     });
     state.config = await api('/api/config');
     renderUserChip();
+    await loadAdminSettings();
     toast('Settings saved', 'ok');
   } catch (err) {
     showError($('#stError'), err.message);

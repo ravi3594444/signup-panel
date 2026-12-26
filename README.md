@@ -46,7 +46,8 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 - **Adapters**:
   - `13l` — **direct API adapter** for 13l.bet: reverse-engineered signed requests (`MD5` of key-sorted payload), captcha API, local puzzle solving (gradient + luminance NCC over all horizontal shifts), synthesized human pointer track, register, JWT decode for UID/nickname. Retries on slider rejection with a fresh captcha and on "already registered" with a fresh number; falls back to the browser worker on network/captcha trouble. Live-tested: registers in ~1–2 s.
   - `browser` — generic stealth Chromium worker: fills phone/password/confirm/invite fields, handles simple sliders (drag-to-end), hold-and-slide puzzle sliders, optional 2Captcha fallback, clicks register, classifies the outcome (`success`, `otp_required`, `failed`), saves a screenshot to `/shots`. Also used as fallback for `13l`.
-- **Queue**: global concurrency (`WORKER_CONCURRENCY`), per-order pacing between signups based on speed (slow 16–32 s, medium 7–16 s, fast 2.5–6.5 s), fair slot rotation across orders.
+- **Queue**: global concurrency (`WORKER_CONCURRENCY`, overridable live from Admin → Settings → *Workers at once*, 1–16), per-order pacing between signups based on speed (slow 16–32 s, medium 7–16 s, fast 2.5–6.5 s), fair slot rotation across orders.
+- **Light browser mode** (`BROWSER_LIGHT_MODE`, default on, toggle in Admin → Settings): browser workers skip images (except captcha/slider-like ones), fonts and media so each browser signup transfers far less mobile data.
 
 ### Built-in demo target
 `/demo` is a local fake signup site served by the same app (phone + password + invite `DEMO123` + "Slide to verify" slider) — useful to exercise the whole pipeline end-to-end without external traffic. URL is `https://<your-space>/demo`; the seeded service points at `/demo` and resolves it against the local port.
@@ -124,7 +125,8 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `PORT` | `7860` | HTTP port |
 | `DATA_DIR` | `./data` (`/data` in Docker) | `db.json` and `shots/` |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin123` | Bootstrap admin created on first boot (only when no admin exists) |
-| `WORKER_CONCURRENCY` | `2` | Parallel signups (1–6) |
+| `WORKER_CONCURRENCY` | `2` | Parallel workers (1–16); an admin-panel setting overrides it live |
+| `BROWSER_LIGHT_MODE` | `true` | Block heavy resources (non-captcha images, fonts, media) in browser workers to cut mobile data |
 | `MAX_QUANTITY` | `100` | Max quantity per order (1–200) |
 | `HEADLESS` | `true` | Browser worker visibility |
 | `PROXY_ENABLED` | `true` | Set `false` to bypass proxies and connect directly without deleting credentials |
