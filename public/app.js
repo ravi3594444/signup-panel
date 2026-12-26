@@ -102,43 +102,49 @@ function closeModal() { $('#modalHost').classList.add('hidden'); $('#modalForm')
 /* Auth screen                                                         */
 /* ------------------------------------------------------------------ */
 
-function showAuth() {
+let registrationsOpen = true;
+
+function showAuth(tab = 'login') {
   stopPolling();
+  setWorkspaceMenu(false);
   $('#app').classList.add('hidden');
   $('#authScreen').classList.remove('hidden');
-  switchAuthTab('login');
+  switchAuthTab(tab);
   api('/api/config').then((cfg) => {
     const note = $('#regBonusNote');
-    if (cfg.registrations_open === false) {
-      note.textContent = 'New registrations are currently closed by the admin.';
-      $('#registerForm').querySelector('button[type=submit]').disabled = true;
-    } else {
-      $('#registerForm').querySelector('button[type=submit]').disabled = false;
-      note.textContent = cfg.signup_bonus_paise > 0
-        ? `New accounts get a ${money(cfg.signup_bonus_paise)} welcome bonus in their wallet.`
-        : 'Create your account to start placing orders.';
+    const form = $('#registerForm');
+    registrationsOpen = cfg.registrations_open !== false;
+    setAuthPending(form, form.getAttribute('aria-busy') === 'true');
+    if (!registrationsOpen) {
+      note.textContent = 'Account registration is currently closed.';
+      return;
     }
+    note.textContent = cfg.signup_bonus_paise > 0 ? `New accounts start with a ${money(cfg.signup_bonus_paise)} wallet credit.` : '';
   }).catch(() => {});
 }
 
-function switchAuthTab(tab) {
+function switchAuthTab(tab, { focus = false } = {}) {
   const login = tab === 'login';
-  $('#tabLogin').classList.toggle('active', login);
-  $('#tabRegister').classList.toggle('active', !login);
-  $('#loginForm').classList.toggle('hidden', !login);
-  $('#registerForm').classList.toggle('hidden', login);
+  $('#loginPanel').classList.toggle('hidden', !login);
+  $('#registerPanel').classList.toggle('hidden', login);
   showError($('#loginError'), '');
   showError($('#regError'), '');
+  if (focus) $(login ? '#loginHeading' : '#registerHeading').focus();
 }
 
-$('#tabLogin').addEventListener('click', () => switchAuthTab('login'));
-$('#tabRegister').addEventListener('click', () => switchAuthTab('register'));
+function setAuthPending(form, pending) {
+  form.setAttribute('aria-busy', String(pending));
+  form.querySelector('button[type=submit]').disabled = pending || (form.id === 'registerForm' && !registrationsOpen);
+}
+
+$('#tabLogin').addEventListener('click', () => switchAuthTab('login', { focus: true }));
+$('#tabRegister').addEventListener('click', () => switchAuthTab('register', { focus: true }));
 
 $('#loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const form = e.currentTarget;
   showError($('#loginError'), '');
-  const btn = e.submitter || $('#loginForm button[type=submit]');
-  btn.disabled = true;
+  setAuthPending(form, true);
   try {
     await api('/api/auth/login', { method: 'POST', body: { username: $('#loginUser').value.trim(), password: $('#loginPass').value } });
     $('#loginPass').value = '';
@@ -146,15 +152,15 @@ $('#loginForm').addEventListener('submit', async (e) => {
   } catch (err) {
     showError($('#loginError'), err.message);
   } finally {
-    btn.disabled = false;
+    setAuthPending(form, false);
   }
 });
 
 $('#registerForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const form = e.currentTarget;
   showError($('#regError'), '');
-  const btn = e.submitter || $('#registerForm button[type=submit]');
-  btn.disabled = true;
+  setAuthPending(form, true);
   try {
     await api('/api/auth/register', {
       method: 'POST',
@@ -171,7 +177,7 @@ $('#registerForm').addEventListener('submit', async (e) => {
   } catch (err) {
     showError($('#regError'), err.message);
   } finally {
-    btn.disabled = false;
+    setAuthPending(form, false);
   }
 });
 
@@ -186,25 +192,55 @@ $('#logoutBtn').addEventListener('click', async () => {
 /* ------------------------------------------------------------------ */
 
 const VIEW_META = {
-  'new': ['New Order', 'Create bulk accounts on any supported service'],
+  'dashboard': ['Dashboard', '', loadMemberDashboard],
+  'new': ['New Order', 'Create bulk accounts on any supported service', renderNewOrder],
   'orders': ['My Orders', 'Track live progress and download results'],
   'order': ['Order details', 'Live progress, results and logs'],
-  'wallet': ['Wallet', 'Balance, deposits and transaction history'],
-  'account': ['Account', 'Profile, password, referrals and gift codes'],
-  'admin-dashboard': ['Admin Dashboard', 'Platform overview'],
-  'admin-games': ['Games & Pricing', 'Add or edit services, adapters and per-signup prices'],
+  'wallet': ['Wallet', 'Balance, deposits and transaction history', loadWallet],
+  'account': ['Account', 'Profile, password, referrals and gift codes', loadAccount],
+  'admin-dashboard': ['Admin dashboard', 'Accounts, payments and recent activity', loadAdminDashboard],
+  'admin-games': ['Games & Pricing', 'Add or edit services, adapters and per-signup prices', loadAdminGames],
   'admin-orders': ['All Orders', 'Every order placed on the platform'],
-  'admin-users': ['Users', 'Manage accounts, balances and roles'],
-  'admin-deposits': ['Deposits', 'Approve or reject wallet top-up requests'],
-  'admin-gifts': ['Gift Codes', 'Create and manage redeemable wallet codes'],
-  'admin-settings': ['Settings', 'Bonuses, deposits, integrations and ledger'],
+  'admin-users': ['Users', 'Manage accounts, balances and roles', loadAdminUsers],
+  'admin-deposits': ['Deposits', 'Approve or reject wallet top-up requests', loadAdminDeposits],
+  'admin-gifts': ['Gift Codes', 'Create and manage redeemable wallet codes', loadAdminGifts],
+  'admin-settings': ['Settings', 'Bonuses, deposits, integrations and ledger', loadAdminSettings],
 };
 
 const ORDER_TIMERS = new Map();
+const workspaceMenu = $('#workspaceMenu');
+
+function setWorkspaceMenu(open) {
+  workspaceMenu.setAttribute('aria-expanded', String(open));
+  $('#workspaceSidebar').classList.toggle('menu-open', open);
+}
+
+workspaceMenu.addEventListener('click', () => {
+  setWorkspaceMenu(workspaceMenu.getAttribute('aria-expanded') !== 'true');
+});
+
+$('#workspaceSidebar').addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || workspaceMenu.getAttribute('aria-expanded') !== 'true') return;
+  setWorkspaceMenu(false);
+  workspaceMenu.focus();
+});
+
+function setActiveView(view) {
+  $$('.nav-item, .member-dock a').forEach((item) => {
+    const current = (item.dataset.view ?? item.hash.slice(1)) === view;
+    item.classList.toggle('active', current);
+    if (current) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  });
+}
 
 function stopPolling() {
   if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
   if (state.ordersPollTimer) { clearInterval(state.ordersPollTimer); state.ordersPollTimer = null; }
+}
+
+function defaultView() {
+  return state.me?.role === 'admin' ? 'new' : 'dashboard';
 }
 
 async function boot() {
@@ -216,7 +252,7 @@ async function boot() {
   renderUserChip();
   $('#adminNav').classList.toggle('hidden', state.me.role !== 'admin');
   await loadGames();
-  const initial = parseHash() || 'new';
+  const initial = parseHash() || defaultView();
   navigate(initial, true);
 }
 
@@ -231,11 +267,11 @@ function renderUserChip() {
   const proxy = cfg.proxy || {};
   const proxyLabel = proxy.label || 'Residential';
   const proxyPaused = !proxy.configured && Boolean(proxy.available_provider);
-  const proxyIsList = proxy.provider === 'list' || proxy.provider === 'hybrid';
+  const proxyIsPool = proxy.provider === 'list' || proxy.provider === 'hybrid';
   const proxyCountry = proxy.country && proxy.country !== 'any' ? ` · ${proxy.country.toUpperCase()}` : '';
-  const proxyLive = proxyIsList && proxy.pool_alive !== undefined ? ` · ${proxy.pool_alive} live` : '';
+  const proxyLive = proxyIsPool && proxy.pool_alive !== undefined ? ` · ${proxy.pool_alive} live` : '';
   $('#proxyBadge').textContent = proxy.configured
-    ? `Proxy: ${proxyLabel}${proxyIsList ? proxyLive : proxyCountry} · on`
+    ? `Proxy: ${proxyLabel}${proxyIsPool ? proxyLive : proxyCountry} · on`
     : proxyPaused ? `Proxy: direct · ${proxyLabel} paused` : 'Proxy: direct (not configured)';
   const badges = [];
   badges.push(`<div class="side-badge"><span><span class="dot ${proxy.configured ? 'on' : ''}"></span>Proxy</span><b>${proxy.configured ? esc(proxyLabel) : proxyPaused ? 'Paused' : 'Direct'}</b></div>`);
@@ -261,6 +297,8 @@ function parseHash() {
 }
 
 async function navigate(view, skipHash) {
+  const depositHistory = view === 'wallet/deposits';
+  if (depositHistory) view = 'wallet';
   const adminViews = Object.keys(VIEW_META).filter((v) => v.startsWith('admin-'));
   if (adminViews.includes(view) && state.me?.role !== 'admin') view = 'new';
   state.currentOrderId = null;
@@ -269,46 +307,64 @@ async function navigate(view, skipHash) {
   ORDER_TIMERS.clear();
 
   $$('.view').forEach((v) => v.classList.add('hidden'));
-  const known = VIEW_META[view] ? view : 'new';
-  if (view !== known) view = known;
+  if (!Object.hasOwn(VIEW_META, view)) view = 'new';
   // "All Orders" reuses the shared orders section with the scope set to "all".
   const sectionId = view === 'admin-orders' ? 'orders' : view;
   const section = $(`#view-${sectionId}`);
   if (section) section.classList.remove('hidden');
 
-  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view || (view === 'order' && b.dataset.view === (state.ordersScope === 'all' ? 'admin-orders' : 'orders'))));
-  const meta = VIEW_META[view] || VIEW_META.new;
-  $('#viewTitle').textContent = meta[0];
-  $('#viewSub').textContent = meta[1];
+  setActiveView(view === 'order' ? (state.ordersScope === 'all' ? 'admin-orders' : 'orders') : view);
+  const [title, subtitle, loadView] = VIEW_META[view];
+  $('#viewTitle').textContent = title;
+  $('#viewSub').textContent = subtitle;
   if (!skipHash) {
-    const targetHash = `#${view}`;
+    const targetHash = depositHistory ? '#wallet/deposits' : `#${view}`;
     if (location.hash !== targetHash) history.replaceState(null, '', targetHash);
   }
 
-  if (view === 'new') renderNewOrder();
-  else if (view === 'orders' || view === 'admin-orders') {
+  if (view === 'orders' || view === 'admin-orders') {
     state.ordersScope = view === 'admin-orders' ? 'all' : 'mine';
     renderOrdersView();
-  } else if (view === 'wallet') loadWallet();
-  else if (view === 'account') loadAccount();
-  else if (view === 'admin-dashboard') loadAdminDashboard();
-  else if (view === 'admin-games') loadAdminGames();
-  else if (view === 'admin-users') loadAdminUsers();
-  else if (view === 'admin-deposits') loadAdminDeposits();
-  else if (view === 'admin-gifts') loadAdminGifts();
-  else if (view === 'admin-settings') loadAdminSettings();
+  } else loadView?.();
+
+  if (depositHistory) {
+    const heading = $('#walletDepositsHeading');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'start' });
+  }
 }
 
 window.addEventListener('hashchange', () => {
   if (!state.me) return;
-  const h = parseHash() || 'new';
+  const h = parseHash() || defaultView();
   if (h.startsWith('order/')) openOrder(h.slice(6));
   else navigate(h, true);
 });
 
 $$('.nav-item').forEach((btn) => btn.addEventListener('click', () => {
-  location.hash = `#${btn.dataset.view}`;
+  const target = `#${btn.dataset.view}`;
+  if (workspaceMenu.getAttribute('aria-expanded') === 'true') {
+    setWorkspaceMenu(false);
+    const focusHeading = () => $('#viewTitle').focus();
+    if (location.hash === target) focusHeading();
+    else window.addEventListener('hashchange', focusHeading, { once: true });
+  }
+  location.hash = target;
 }));
+
+$('.member-dock').addEventListener('click', (event) => {
+  const link = event.target.closest('a');
+  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+
+  const showHeading = () => {
+    setWorkspaceMenu(false);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    $('#viewTitle').focus({ preventScroll: true });
+  };
+
+  if (location.hash === link.hash) showHeading();
+  else window.addEventListener('hashchange', showHeading, { once: true });
+});
 
 document.addEventListener('click', (e) => {
   const goto = e.target.closest('[data-goto]');
@@ -403,7 +459,7 @@ function updateSummary() {
   $('#sumEta').textContent = estimateEta(qty, state.speed);
   const px = state.config?.proxy || {};
   $('#sumProxy').textContent = px.configured
-    ? ((px.provider === 'list' || px.provider === 'hybrid')
+    ? (px.provider === 'list' || px.provider === 'hybrid'
       ? `${px.label || 'Free datacenter pool'}${px.pool_alive !== undefined ? ` (${px.pool_alive} live IPs)` : ''}`
       : `${px.label || 'Residential'} residential${px.country && px.country !== 'any' ? ' · ' + px.country.toUpperCase() : ''}`)
     : px.available_provider ? `Direct (${px.label} paused)` : 'Direct (proxy not configured)';
@@ -501,7 +557,8 @@ function renderOrdersView() {
   loadOrders();
   if (state.ordersPollTimer) clearInterval(state.ordersPollTimer);
   state.ordersPollTimer = setInterval(() => {
-    if (!$('#view-orders').classList.contains('hidden') || !$('#view-admin-orders').classList.contains('hidden')) loadOrders();
+    // "All Orders" reuses #view-orders with scope=all (there is no separate section).
+    if (!$('#view-orders').classList.contains('hidden')) loadOrders();
   }, 3000);
 }
 
@@ -564,7 +621,7 @@ async function openOrder(id) {
   state.lastFinalStatus = null;
   $$('.view').forEach((v) => v.classList.add('hidden'));
   $('#view-order').classList.remove('hidden');
-  $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === (state.ordersScope === 'all' ? 'admin-orders' : 'orders')));
+  setActiveView(state.ordersScope === 'all' ? 'admin-orders' : 'orders');
   $('#viewTitle').textContent = 'Order details';
   $('#viewSub').textContent = 'Live progress, results and logs';
   if (location.hash !== `#order/${id}`) history.replaceState(null, '', `#order/${id}`);
@@ -656,6 +713,112 @@ $('#backToOrders').addEventListener('click', () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Member dashboard                                                   */
+/* ------------------------------------------------------------------ */
+
+let memberDashboardRequest = 0;
+const TRANSACTION_LABELS = { deposit: 'Deposit', admin_credit: 'Admin credit', admin_debit: 'Admin debit', order_charge: 'Order payment', order_refund: 'Order refund', gift: 'Gift code', signup_bonus: 'Welcome bonus', referral_bonus: 'Referral bonus' };
+
+async function loadMemberDashboard() {
+  const user = state.me;
+  const request = ++memberDashboardRequest;
+  const balance = $('#memberBalance');
+  const depositStatus = $('#memberDepositStatus');
+  const status = $('#memberActivityStatus');
+  const activity = $('#memberActivityList');
+  const empty = $('#memberActivityEmpty');
+
+  $('#memberName').textContent = user.username;
+  $('#memberAvatar').textContent = user.username?.slice(0, 1).toUpperCase() || '?';
+  balance.textContent = money(user.balance_paise);
+  depositStatus.textContent = 'Loading history…';
+  status.textContent = 'Loading wallet activity…';
+  activity.classList.add('hidden');
+  empty.classList.add('hidden');
+  $('#memberHistory').classList.add('hidden');
+
+  const { data, error } = await api('/api/wallet').then(data => ({ data }), error => ({ error }));
+  if (request !== memberDashboardRequest || state.me?.id !== user.id) return;
+  if (error) {
+    depositStatus.textContent = 'History unavailable';
+    status.textContent = error.status === 401 ? '' : 'Wallet activity is temporarily unavailable.';
+    return;
+  }
+  const transactions = [...(data.transactions || [])].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+  balance.textContent = money(data.balance_paise ?? user.balance_paise);
+  depositStatus.textContent = memberDepositLabel(data.deposits || []);
+  renderMemberHistory(transactions);
+  renderMemberActivity(transactions.slice(0, 5));
+  activity.classList.toggle('hidden', transactions.length === 0);
+  empty.classList.toggle('hidden', transactions.length > 0);
+  status.textContent = '';
+}
+
+function memberDepositLabel(deposits) {
+  const pending = deposits.filter(deposit => deposit.status === 'pending').length;
+  if (pending) return `${pending} pending`;
+  const [latest] = [...deposits].sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+  return latest ? `${titleCase(latest.status)} · ${money(latest.amount_paise)}` : 'No deposit requests';
+}
+
+function renderMemberHistory(transactions) {
+  const history = transactions.filter(entry => Number.isFinite(entry.balance_after_paise) && Number.isFinite(Date.parse(entry.created_at))).slice(0, 12).reverse();
+  if (history.length < 2) return;
+
+  const balances = history.map(entry => entry.balance_after_paise);
+  const floor = Math.min(...balances);
+  const ceiling = Math.max(...balances);
+  const range = ceiling - floor;
+  const points = history.map((entry, index) => ({
+    x: 5 + 90 * index / (history.length - 1),
+    y: range ? 12 + 74 * (ceiling - entry.balance_after_paise) / range : 50,
+    date: new Date(entry.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+    dateTime: fmtDate(entry.created_at),
+    balance: money(entry.balance_after_paise),
+  }));
+  const lastPoint = points[points.length - 1];
+  const chart = $('#memberChartPlot');
+  const coordinates = (list, offset = 0) => list.map(point => `${point.x}% ${point.y + offset}%`).join(', ');
+  chart.style.setProperty('--history-area', `${coordinates(points)}, 95% 100%, 5% 100%`);
+  chart.style.setProperty('--history-line', `${coordinates(points, -0.85)}, ${coordinates([...points].reverse(), 0.85)}`);
+  $('#memberChartStart').textContent = points[0].date;
+  $('#memberChartEnd').textContent = lastPoint.date;
+
+  const scrub = $('#memberChartScrub');
+  scrub.max = String(points.length - 1);
+  scrub.value = scrub.max;
+  scrub.oninput = () => {
+    const point = points[scrub.valueAsNumber];
+    chart.style.setProperty('--history-x', `${point.x}%`);
+    chart.style.setProperty('--history-y', `${point.y}%`);
+    $('#memberChartReadout').textContent = `${point.date} · ${point.balance}`;
+    scrub.setAttribute('aria-valuetext', `${point.dateTime}, balance ${point.balance}`);
+  };
+  scrub.oninput();
+  $('#memberHistory').classList.remove('hidden');
+}
+
+function renderMemberActivity(transactions) {
+  $('#memberActivityList').innerHTML = transactions.map(transaction => {
+    const credit = transaction.amount_paise >= 0;
+    const direction = credit ? 'credit' : 'debit';
+    const label = TRANSACTION_LABELS[transaction.type] || titleCase(transaction.type);
+    return `<li><details class="member-transaction" name="member-activity">
+      <summary>
+        <span class="member-transaction-icon ${direction}" aria-hidden="true"></span>
+        <span class="member-transaction-label"><strong>${esc(label)}</strong><span>${esc(fmtDate(transaction.created_at))}</span></span>
+        <span class="member-transaction-amount ${direction}">${moneySigned(transaction.amount_paise)}</span>
+        <span class="member-transaction-chevron" aria-hidden="true"></span>
+      </summary>
+      <dl class="member-transaction-detail">
+        <div><dt>Balance after</dt><dd>${money(transaction.balance_after_paise)}</dd></div>
+        ${transaction.note ? `<div><dt>Note</dt><dd>${esc(transaction.note)}</dd></div>` : ''}
+      </dl>
+    </details></li>`;
+  }).join('');
+}
+
+/* ------------------------------------------------------------------ */
 /* Wallet                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -699,12 +862,11 @@ function renderTransactions(list, tableSel, emptySel) {
   const tbl = $(tableSel);
   $(emptySel)?.classList.toggle('hidden', list.length > 0);
   if (!list.length) { tbl.innerHTML = ''; return; }
-  const typeLabel = { deposit: 'Deposit', admin_credit: 'Admin credit', admin_debit: 'Admin debit', order_charge: 'Order payment', order_refund: 'Order refund', gift: 'Gift code', signup_bonus: 'Welcome bonus', referral_bonus: 'Referral bonus' };
   tbl.innerHTML = `
     <thead><tr><th>When</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Note</th></tr></thead>
     <tbody>${list.map((t) => `<tr>
       <td class="mono">${fmtDate(t.created_at)}</td>
-      <td>${esc(typeLabel[t.type] || titleCase(t.type))}</td>
+      <td>${esc(TRANSACTION_LABELS[t.type] || titleCase(t.type))}</td>
       <td style="color:${t.amount_paise >= 0 ? 'var(--green)' : 'var(--red)'};font-weight:700">${moneySigned(t.amount_paise)}</td>
       <td class="mono">${money(t.balance_after_paise)}</td>
       <td class="detail">${esc(t.note || '')}</td>
@@ -785,21 +947,25 @@ $('#giftForm').addEventListener('submit', async (e) => {
 /* ------------------------------------------------------------------ */
 
 async function loadAdminDashboard() {
+  const status = $('#dashStatus');
+  status.textContent = 'Loading dashboard…';
   try {
     const d = await api('/api/admin/stats');
-    const cards = [
-      ['Users', d.users, ''],
-      ['Orders total', d.orders_total, ''],
-      ['Orders today', d.orders_today, 'blue'],
-      ['Signups success', d.signups_success, 'green'],
-      ['Signups failed', d.signups_failed, 'red'],
-      ['Success rate', d.success_rate === null ? '—' : `${d.success_rate}%`, 'green'],
-      ['Revenue', money(d.revenue_paise), 'green'],
-      ['Wallet liability', money(d.wallet_liability_paise), 'amber'],
-      ['Pending deposits', `${d.pending_deposits.count} · ${money(d.pending_deposits.amount_paise)}`, 'amber'],
-      ['Active orders', d.active_orders, 'blue'],
-    ];
-    $('#dashStats').innerHTML = cards.map(([lbl, num, cls]) => `<div class="stat ${cls}"><div class="num">${esc(num)}</div><div class="lbl">${esc(lbl)}</div></div>`).join('');
+    const metric = ([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+    $('#dashFinance').innerHTML = [
+      ['Revenue', money(d.revenue_paise)],
+      ['Wallet liability', money(d.wallet_liability_paise)],
+      ['Registered users', d.users],
+      ['Pending deposits', `${d.pending_deposits.count} · ${money(d.pending_deposits.amount_paise)}`],
+    ].map(metric).join('');
+    $('#dashStats').innerHTML = [
+      ['Total orders', d.orders_total],
+      ['Orders today', d.orders_today],
+      ['Active orders', d.active_orders],
+      ['Successful signups', d.signups_success],
+      ['Failed signups', d.signups_failed],
+      ['Success rate', d.success_rate === null ? '—' : `${d.success_rate}%`],
+    ].map(metric).join('');
     $('#dashOrders').innerHTML = `
       <thead><tr><th>Reference</th><th>User</th><th>Service</th><th>Qty</th><th>Status</th><th>Total</th><th>When</th></tr></thead>
       <tbody>${(d.recent_orders || []).map((o) => `<tr data-order="${esc(o.id)}" style="cursor:pointer">
@@ -809,9 +975,10 @@ async function loadAdminDashboard() {
     $('#dashOrders').onclick = (e) => { const tr = e.target.closest('[data-order]'); if (tr) location.hash = `#order/${tr.dataset.order}`; };
     $('#dashGames').innerHTML = `
       <thead><tr><th>Service</th><th>Adapter</th><th>Orders</th><th>Success</th><th>Failed</th><th>Success rate</th></tr></thead>
-      <tbody>${(d.games || []).map((g) => `<tr><td>${esc(g.name)}${g.enabled ? '' : ' <span class="sub">(disabled)</span>'}</td><td>${esc(g.adapter)}</td><td>${g.orders}</td><td style="color:var(--green)">${g.success}</td><td style="color:var(--red)">${g.failed}</td><td>${g.success_rate === null ? '—' : g.success_rate + '%'}</td></tr>`).join('')}</tbody>`;
+      <tbody>${(d.games || []).map((g) => `<tr><td>${esc(g.name)}${g.enabled ? '' : ' <span class="sub">(disabled)</span>'}</td><td>${esc(g.adapter)}</td><td>${g.orders}</td><td style="color:var(--green)">${g.success}</td><td style="color:var(--red)">${g.failed}</td><td>${g.success_rate === null ? '—' : g.success_rate + '%'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No services yet.</td></tr>'}</tbody>`;
+    status.textContent = '';
   } catch (err) {
-    if (err.status !== 401) toast(err.message, 'err');
+    status.textContent = err.status === 401 ? '' : err.message;
   }
 }
 
@@ -1157,13 +1324,10 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mod
   // referral link capture: /?ref=CODE → prefill registration form
   const params = new URLSearchParams(location.search);
   const ref = params.get('ref');
-  if (ref) {
-    $('#regRef').value = ref.toUpperCase();
-    switchAuthTab('register');
-  }
+  if (ref) $('#regRef').value = ref.toUpperCase();
   try {
     await boot();
   } catch {
-    showAuth();
+    showAuth(ref ? 'register' : 'login');
   }
 })();

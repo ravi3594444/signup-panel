@@ -1,8 +1,9 @@
 /**
- * Browser-level UI check: boots the server on an isolated port/data dir,
- * walks through register → new order (demo) → order detail → orders → wallet →
- * account, then logs in as admin and visits every admin view, capturing
- * console/page errors and screenshots.
+ * Browser-level UI check: boots the server on an isolated port/data dir and
+ * walks through every user page (register → dashboard → deposits shortcut →
+ * new order (demo) → order detail → orders → wallet/deposit → account) and
+ * every admin page (dashboard, games & pricing, all orders, users, deposits,
+ * gift codes, settings), capturing console/page errors and screenshots.
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -37,7 +38,7 @@ async function waitFor(fn, ms, label) {
 
 const server = spawn(process.execPath, ['server.js'], {
   cwd: ROOT,
-  env: { ...process.env, PORT: String(PORT), DATA_DIR, ADMIN_USERNAME: 'admin', ADMIN_PASSWORD, WORKER_CONCURRENCY: '2', MAX_QUANTITY: '10', HEADLESS: 'true', DECODO_USERNAME: '', DECODO_PASSWORD: '' },
+  env: { ...process.env, PORT: String(PORT), DATA_DIR, ADMIN_USERNAME: 'admin', ADMIN_PASSWORD, WORKER_CONCURRENCY: '2', MAX_QUANTITY: '10', HEADLESS: 'true', DECODO_USERNAME: '', DECODO_PASSWORD: '', PROXY_ENABLED: 'false', PROXY_PROVIDER: 'none' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
@@ -58,20 +59,36 @@ try {
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.waitForSelector('#authScreen:not(.hidden)');
   check(true, 'auth screen shown for anonymous visitor');
+  check(await page.locator('#loginPanel').isVisible(), 'login panel visible by default');
   await page.screenshot({ path: path.join(SHOT_DIR, '01-auth.png') });
 
-  // register
+  // register → normal user lands on the member dashboard
   await page.click('#tabRegister');
+  check(await page.locator('#registerPanel').isVisible(), 'register panel opens from auth switch');
   await page.fill('#regUser', 'tester');
   await page.fill('#regEmail', 'tester@example.com');
   await page.fill('#regPass', 'tester123');
   await page.click('#registerForm button[type=submit]');
   await page.waitForSelector('#app:not(.hidden)');
-  await page.waitForSelector('#view-new:not(.hidden)');
-  check(true, 'registered and entered app');
-  check(await page.locator('#gameSelect option').count() >= 2, 'games populated in select');
+  await page.waitForSelector('#view-dashboard:not(.hidden)');
+  check(true, 'registered and entered app on member dashboard');
+  await waitFor(async () => (await page.locator('#memberBalance').innerText()).startsWith('₹'), 5000, 'member balance');
+  check((await page.locator('#memberBalance').innerText()) === '₹10.00', 'member wallet balance rendered', await page.locator('#memberBalance').innerText());
   check(await page.locator('#adminNav').evaluate((el) => el.classList.contains('hidden')), 'admin nav hidden for normal user');
-  await page.screenshot({ path: path.join(SHOT_DIR, '02-new-order.png') });
+  check(await page.locator('.member-dock a').count() === 3, 'member dock has Dashboard / Wallet / Account');
+  await page.screenshot({ path: path.join(SHOT_DIR, '02-dashboard.png'), fullPage: true });
+
+  // normal user cannot open admin pages by hash
+  await page.evaluate(() => { location.hash = '#admin-dashboard'; });
+  await sleep(500);
+  check(await page.locator('#view-admin-dashboard').evaluate((el) => el.classList.contains('hidden')), 'non-admin redirected away from admin view');
+  check(await page.locator('#view-new').isVisible(), 'non-admin admin-hash falls back to New Order');
+
+  // new order page
+  await page.click('.nav-item[data-view="new"]');
+  await page.waitForSelector('#view-new:not(.hidden)');
+  check(await page.locator('#gameSelect option').count() >= 2, 'games populated in select');
+  await page.screenshot({ path: path.join(SHOT_DIR, '03-new-order.png'), fullPage: true });
 
   // create demo order via UI
   await page.selectOption('#gameSelect', 'demo');
@@ -94,26 +111,43 @@ try {
   check(rowCount === 2, 'two result rows rendered', String(rowCount));
   const logLen = (await page.locator('#odLog').innerText()).length;
   check(logLen > 20, 'live log rendered');
-  await page.screenshot({ path: path.join(SHOT_DIR, '03-order-detail.png'), fullPage: true });
+  await page.screenshot({ path: path.join(SHOT_DIR, '04-order-detail.png'), fullPage: true });
 
   // orders list
   await page.click('#backToOrders');
+  await page.waitForSelector('#view-orders:not(.hidden)');
   await page.waitForSelector('#ordersList .order-row');
+  check((await page.locator('#ordersTitle').innerText()) === 'My orders', 'orders page title is My orders');
   check(await page.locator('#ordersList .order-row').count() === 1, 'orders list shows the order');
-  await page.screenshot({ path: path.join(SHOT_DIR, '04-orders.png') });
+  await page.waitForTimeout(600); // let the orders poll tick once (regression: #view-admin-orders reference)
+  await page.screenshot({ path: path.join(SHOT_DIR, '05-orders.png'), fullPage: true });
 
-  // wallet
+  // wallet (user) + deposit request
   await page.click('.nav-item[data-view="wallet"]');
   await page.waitForSelector('#view-wallet:not(.hidden)');
   await sleep(500);
   check((await page.locator('#walBal').innerText()).startsWith('₹'), 'wallet balance rendered');
+  check((await page.locator('#walHint').innerText()).length > 10, 'wallet hint / min deposit rendered');
+  check((await page.locator('#payNote').innerText()).length > 5, 'payment instructions rendered');
   await page.fill('#depAmount', '50');
   await page.fill('#depRef', 'UTR99887766');
   await page.click('#depositForm button[type=submit]');
   await page.waitForSelector('#depTable tbody tr', { timeout: 8000 });
-  check(await page.locator('#depTable tbody tr').count() === 1, 'deposit request row rendered');
+  check(await page.locator('#depTable tbody tr').count() === 1, 'deposit request row rendered for user');
   check(await page.locator('#txTable tbody tr').count() >= 2, 'transactions rendered', String(await page.locator('#txTable tbody tr').count()));
-  await page.screenshot({ path: path.join(SHOT_DIR, '05-wallet.png'), fullPage: true });
+  await page.screenshot({ path: path.join(SHOT_DIR, '06-wallet.png'), fullPage: true });
+
+  // dashboard deposits shortcut → wallet #wallet/deposits
+  await page.click('.nav-item[data-view="dashboard"]');
+  await page.waitForSelector('#view-dashboard:not(.hidden)');
+  await waitFor(async () => (await page.locator('#memberDepositStatus').innerText()).includes('pending'), 5000, 'member deposit status');
+  check((await page.locator('#memberDepositStatus').innerText()) === '1 pending', 'dashboard deposits shortcut shows pending count');
+  await page.click('a.member-deposits');
+  await page.waitForSelector('#view-wallet:not(.hidden)');
+  await sleep(400);
+  check((await page.evaluate(() => location.hash)) === '#wallet/deposits', 'dashboard Deposits shortcut navigates to #wallet/deposits');
+  check(await page.locator('#depTable tbody tr').count() === 1, 'deposit history visible via dashboard shortcut');
+  await page.screenshot({ path: path.join(SHOT_DIR, '07-wallet-deposits.png'), fullPage: true });
 
   // account
   await page.click('.nav-item[data-view="account"]');
@@ -124,9 +158,9 @@ try {
   await page.click('#giftForm button[type=submit]');
   await sleep(500);
   check(!(await page.locator('#giftError').evaluate((el) => el.classList.contains('hidden'))), 'invalid gift code shows error');
-  await page.screenshot({ path: path.join(SHOT_DIR, '06-account.png'), fullPage: true });
+  await page.screenshot({ path: path.join(SHOT_DIR, '08-account.png'), fullPage: true });
 
-  // logout → admin
+  // logout → admin login
   await page.click('#logoutBtn');
   await page.waitForSelector('#authScreen:not(.hidden)');
   await page.fill('#loginUser', 'admin');
@@ -140,15 +174,47 @@ try {
     await page.evaluate((view) => { location.hash = `#${view}`; }, v);
     await page.waitForSelector(`#view-${v === 'admin-orders' ? 'orders' : v}:not(.hidden)`, { timeout: 5000 });
     await sleep(700);
-    await page.screenshot({ path: path.join(SHOT_DIR, `07-${v}.png`), fullPage: true });
+    await page.screenshot({ path: path.join(SHOT_DIR, `09-${v}.png`), fullPage: true });
     check(true, `view ${v} renders`);
   }
+
+  // admin dashboard content
+  await page.evaluate(() => { location.hash = '#admin-dashboard'; });
+  await page.waitForSelector('#view-admin-dashboard:not(.hidden)');
+  await sleep(600);
+  check((await page.locator('#dashFinance').innerText()).includes('Revenue'), 'admin dashboard finance metrics rendered');
+  check((await page.locator('#dashStats').innerText()).includes('Total orders'), 'admin dashboard order metrics rendered');
+  check(await page.locator('#dashOrders tbody tr').count() >= 1, 'admin dashboard recent orders rendered');
+  check(await page.locator('#dashGames tbody tr').count() >= 2, 'admin dashboard game performance rendered');
+
+  // admin orders (all orders scope)
+  await page.evaluate(() => { location.hash = '#admin-orders'; });
+  await page.waitForSelector('#view-orders:not(.hidden)');
+  await sleep(500);
+  check((await page.locator('#ordersTitle').innerText()) === 'All orders', 'admin All Orders title');
+  check(await page.locator('#ordersScopeTabs').isVisible(), 'admin orders scope tabs visible');
+  check(await page.locator('#ordersList .order-row').count() === 1, 'admin all-orders list shows the order');
+  await page.waitForTimeout(600);
+
+  // admin users & games tables
+  await page.evaluate(() => { location.hash = '#admin-users'; });
+  await page.waitForSelector('#view-admin-users:not(.hidden)');
+  await sleep(600);
   check(await page.locator('#usersTable tbody tr').count() >= 2, 'admin users table populated');
-  check(await page.locator('#gamesTable tbody tr').count() >= 2, 'admin games table populated');
+  await page.evaluate(() => { location.hash = '#admin-games'; });
+  await page.waitForSelector('#view-admin-games:not(.hidden)');
+  await sleep(600);
+  check(await page.locator('#gamesTable tbody tr').count() >= 47, 'admin games table populated (47 services)', String(await page.locator('#gamesTable tbody tr').count()));
+  // check webapi adapter metadata shows in the edit form
+  await page.click('#gamesTable [data-game-edit="6-club"]');
+  await sleep(200);
+  check((await page.locator('#gfAdapter').inputValue()) === 'webapi', 'webapi game opens with webapi adapter selected');
+  check((await page.locator('#gfApiOrigin').inputValue()) === 'https://api.6club-api.com', 'webapi game shows API origin in admin form', await page.locator('#gfApiOrigin').inputValue());
 
   // admin approve deposit
   await page.evaluate(() => { location.hash = '#admin-deposits'; });
   await page.waitForSelector('#adminDepTable [data-dep-approve]', { timeout: 5000 });
+  check(await page.locator('#adminDepTable tbody tr').count() === 1, 'admin deposits table shows the user deposit');
   await page.click('#adminDepTable [data-dep-approve]');
   await sleep(800);
   check((await page.locator('#adminDepTable').innerText()).includes('Approved'), 'deposit approved from admin UI');
@@ -163,20 +229,31 @@ try {
   await waitFor(async () => (await page.locator('#giftTable').innerText()).includes('UIGIFT25'), 5000, 'gift code row');
   check(true, 'gift code created from admin UI');
 
-  // admin edit game price via modal-less form
+  // admin edit game price via form
   await page.evaluate(() => { location.hash = '#admin-games'; });
   await page.waitForSelector('#view-admin-games:not(.hidden)');
   await sleep(500);
   await page.click('#gamesTable [data-game-edit="13l"]');
+  await sleep(200);
+  check((await page.locator('#gfAdapter').inputValue()) === '13l', '13L game opens with 13l adapter selected');
   await page.fill('#gfPriceDiff', '2.5');
   await page.click('#gfSubmit');
   await sleep(700);
   check((await page.locator('#gamesTable').innerText()).includes('₹2.50'), 'game price updated via admin form');
 
+  // admin edit a webapi game (only price) keeps the adapter & api origin
+  await page.click('#gamesTable [data-game-edit="6-club"]');
+  await sleep(200);
+  await page.fill('#gfPriceDiff', '3.5');
+  await page.click('#gfSubmit');
+  await sleep(700);
+  check((await page.locator('#gamesTable').innerText()).includes('webapi'), 'webapi adapter preserved after admin edit');
+
   // admin settings save
   await page.evaluate(() => { location.hash = '#admin-settings'; });
   await page.waitForSelector('#view-admin-settings:not(.hidden)');
   await sleep(500);
+  check((await page.locator('#integrationsList').innerText()).includes('Residential proxy'), 'admin integrations rendered');
   await page.fill('#stPayNote', 'Pay via UPI to demo@upi and submit UTR.');
   await page.click('#settingsForm button[type=submit]');
   await sleep(700);
