@@ -2,72 +2,98 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SignupPanel — Residential signup automation</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff5a3d'/%3E%3Ctext x='32' y='45' font-size='38' font-family='Arial' font-weight='700' text-anchor='middle' fill='%23fff'%3ES%3C/text%3E%3C/svg%3E">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SignupPanel</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400..600&amp;family=Bricolage+Grotesque:opsz,wght@12..96,600&amp;family=Inter:wght@500&amp;family=Nunito:wght@800&amp;display=swap">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 
   <!-- ================= AUTH SCREEN ================= -->
-  <div id="authScreen" class="auth-screen hidden">
-    <div class="auth-hero">
-      <div class="brand big">
-        <div class="brand-mark">S</div>
-        <div><div class="brand-name">Signup<span>Panel</span></div><div class="brand-sub">Residential signup automation</div></div>
-      </div>
-      <h1>Bulk signups.<br>Real browsers. Rotating IPs.</h1>
-      <p>Pick a target app, drop in the invite code, choose how many accounts you need and watch them get created live — each from a fresh residential IP.</p>
-      <ul class="auth-points">
-        <li><b>Residential or mobile IPs</b> — unique sticky session per account</li>
-        <li><b>Stealth Chromium workers</b> — phone, invite code, passwords, slider captcha</li>
-        <li><b>Direct API adapters</b> — e.g. 13L registers in seconds</li>
-        <li><b>Wallet + auto refunds</b> — pay only for confirmed accounts</li>
-      </ul>
+  <main id="authScreen" class="auth-screen hidden">
+    <div class="auth-art" aria-hidden="true"></div>
+    <div class="auth-content">
+      <header class="auth-brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>SignupPanel</span>
+      </header>
+
+      <section id="loginPanel" class="auth-panel" aria-labelledby="loginHeading">
+        <h1 id="loginHeading" tabindex="-1">Sign in</h1>
+        <form id="loginForm" class="auth-form" aria-labelledby="loginHeading">
+          <div class="field">
+            <label for="loginUser">Username</label>
+            <input id="loginUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="loginPass">Password</label>
+            <input id="loginPass" type="password" autocomplete="current-password" required>
+          </div>
+          <div id="loginError" class="form-error hidden" role="alert"></div>
+          <button type="submit" class="auth-submit">
+            <span class="auth-idle">Sign in</span>
+            <span class="auth-pending">Signing in…</span>
+          </button>
+        </form>
+        <p class="auth-switch">New to SignupPanel? <button type="button" id="tabRegister" aria-controls="registerPanel">Create account</button></p>
+      </section>
+
+      <section id="registerPanel" class="auth-panel hidden" aria-labelledby="registerHeading">
+        <h1 id="registerHeading" tabindex="-1">Create an account</h1>
+        <form id="registerForm" class="auth-form" aria-labelledby="registerHeading">
+          <div class="field">
+            <label for="regUser">Username</label>
+            <input id="regUser" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="regUserHint" required>
+            <div id="regUserHint" class="hint">3–20 letters, numbers, or underscores</div>
+          </div>
+          <div class="field">
+            <label for="regPass">Password</label>
+            <input id="regPass" type="password" autocomplete="new-password" aria-describedby="regPassHint" required>
+            <div id="regPassHint" class="hint">At least 6 characters</div>
+          </div>
+          <div class="field">
+            <label for="regEmail">Email <span class="opt">(optional)</span></label>
+            <input id="regEmail" type="text" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="regRef">Referral code <span class="opt">(optional)</span></label>
+            <input id="regRef" type="text" autocapitalize="characters" spellcheck="false">
+          </div>
+          <div id="regBonusNote" class="hint" role="status"></div>
+          <div id="regError" class="form-error hidden" role="alert"></div>
+          <button type="submit" class="auth-submit">
+            <span class="auth-idle">Create account</span>
+            <span class="auth-pending">Creating account…</span>
+          </button>
+        </form>
+        <p class="auth-switch">Already have an account? <button type="button" id="tabLogin" aria-controls="loginPanel">Sign in</button></p>
+      </section>
     </div>
-    <div class="auth-card">
-      <div class="auth-tabs">
-        <button type="button" id="tabLogin" class="active">Sign in</button>
-        <button type="button" id="tabRegister">Create account</button>
-      </div>
-      <form id="loginForm" class="auth-form">
-        <div class="field"><label for="loginUser">Username</label><input id="loginUser" type="text" autocomplete="username" placeholder="your username" required></div>
-        <div class="field"><label for="loginPass">Password</label><input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••••" required></div>
-        <div id="loginError" class="form-error hidden"></div>
-        <button type="submit" class="btn primary block big">Sign in</button>
-      </form>
-      <form id="registerForm" class="auth-form hidden">
-        <div class="field"><label for="regUser">Username</label><input id="regUser" type="text" autocomplete="username" placeholder="3–20 letters, numbers, _" required></div>
-        <div class="field"><label for="regEmail">Email <span class="opt">(optional)</span></label><input id="regEmail" type="text" autocomplete="email" placeholder="you@example.com"></div>
-        <div class="field"><label for="regPass">Password</label><input id="regPass" type="password" autocomplete="new-password" placeholder="at least 6 characters" required></div>
-        <div class="field"><label for="regRef">Referral code <span class="opt">(optional)</span></label><input id="regRef" type="text" placeholder="e.g. AB12CD34"></div>
-        <div id="regBonusNote" class="hint"></div>
-        <div id="regError" class="form-error hidden"></div>
-        <button type="submit" class="btn primary block big">Create account</button>
-      </form>
-    </div>
-  </div>
+  </main>
 
   <!-- ================= APP ================= -->
   <div id="app" class="app hidden">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-mark">S</div>
-        <div>
-          <div class="brand-name">Signup<span>Panel</span></div>
-          <div class="brand-sub">Residential signup automation</div>
+    <aside class="sidebar" id="workspaceSidebar">
+      <div class="sidebar-head">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>SignupPanel</span>
         </div>
+        <button type="button" id="workspaceMenu" class="workspace-menu" aria-expanded="false" aria-controls="workspaceNavigation">Menu</button>
       </div>
-      <nav class="nav">
+      <nav class="nav" id="workspaceNavigation" aria-label="Workspace">
         <div class="nav-label">Workspace</div>
-        <button class="nav-item active" data-view="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Order</span></button>
+        <button class="nav-item" data-view="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 10h16M12 10v10"/></svg><span>Dashboard</span></button>
+        <button class="nav-item" data-view="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New Order</span></button>
         <button class="nav-item" data-view="orders"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>My Orders</span></button>
         <button class="nav-item" data-view="wallet"><svg viewBox="0 0 24 24"><path d="M3 7h18v12H3zM3 7l3-3h12l3 3M16 13h2"/></svg><span>Wallet</span></button>
         <button class="nav-item" data-view="account"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5"/></svg><span>Account</span></button>
 
         <div id="adminNav" class="hidden">
           <div class="nav-label">Admin</div>
-          <button class="nav-item" data-view="admin-dashboard"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 8h6V4h-6z"/></svg><span>Dashboard</span></button>
+          <button class="nav-item" data-view="admin-dashboard"><svg viewBox="0 0 24 24"><path d="M4 13h6V4H4zM14 20h6v-9h-6zM4 20h6v-4H4zM14 8h6V4h-6z"/></svg><span>Admin dashboard</span></button>
           <button class="nav-item" data-view="admin-games"><svg viewBox="0 0 24 24"><path d="M4 5h16v5H4zM4 14h16v5H4z"/></svg><span>Games &amp; Pricing</span></button>
           <button class="nav-item" data-view="admin-orders"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM9 9h6M9 13h6M9 17h4"/></svg><span>All Orders</span></button>
           <button class="nav-item" data-view="admin-users"><svg viewBox="0 0 24 24"><path d="M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c1.2-3 3.8-4.5 7-4.5s5.8 1.5 7 4.5M17 8h5M19.5 5.5v5"/></svg><span>Users</span></button>
@@ -81,7 +107,7 @@
         <div class="user-chip">
           <div class="avatar" id="userAvatar">?</div>
           <div class="user-meta"><div class="user-name" id="userChipName">—</div><div class="user-bal" id="userChipBal">₹0.00</div></div>
-          <button id="logoutBtn" class="icon-btn" title="Log out"><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg></button>
+          <button id="logoutBtn" class="icon-btn" aria-label="Log out" title="Log out"><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/></svg></button>
         </div>
       </div>
     </aside>
@@ -89,17 +115,73 @@
     <main class="main">
       <header class="topbar">
         <div>
-          <h1 id="viewTitle">New Order</h1>
+          <h1 id="viewTitle" tabindex="-1">New Order</h1>
           <p id="viewSub" class="sub"></p>
         </div>
         <div class="top-badges">
-          <span class="pill neutral" id="balanceChip">₹0.00</span>
+          <span class="pill neutral workspace-balance">Balance <strong id="balanceChip">₹0.00</strong></span>
           <span class="pill neutral" id="proxyBadge">—</span>
         </div>
       </header>
 
+      <section id="view-dashboard" class="view hidden" aria-labelledby="viewTitle">
+        <div class="member-layout">
+          <section class="card member-wallet" aria-labelledby="memberWalletHeading">
+            <div class="member-wallet-head">
+              <div>
+                <h2 id="memberWalletHeading">Wallet balance</h2>
+                <p class="member-balance" id="memberBalance">—</p>
+                <a class="btn member-wallet-link" href="#wallet">View wallet <span aria-hidden="true">→</span></a>
+              </div>
+              <img class="member-wallet-art" src="/assets/wallet-friend.webp" alt="" width="420" height="416" decoding="async" loading="lazy">
+            </div>
+            <figure id="memberHistory" class="member-history hidden">
+              <figcaption>
+                <label for="memberChartScrub">Balance history</label>
+                <span id="memberChartReadout" aria-hidden="true"></span>
+              </figcaption>
+              <div id="memberChartPlot" class="member-chart-plot">
+                <div class="member-chart-drawing" aria-hidden="true">
+                  <div class="member-chart-area"></div>
+                  <div class="member-chart-stroke"></div>
+                </div>
+                <div class="member-chart-cursor" aria-hidden="true"><span></span></div>
+                <input id="memberChartScrub" type="range" min="0" max="1" value="1" step="1">
+              </div>
+              <div class="member-chart-dates" aria-hidden="true"><span id="memberChartStart"></span><span id="memberChartEnd"></span></div>
+            </figure>
+          </section>
+
+          <div class="member-shortcuts">
+            <a class="member-shortcut member-deposits" href="#wallet/deposits" aria-labelledby="memberDepositsLabel" aria-describedby="memberDepositStatus">
+              <span class="member-shortcut-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v11m-4-4 4 4 4-4M5 17v3h14v-3"/></svg></span>
+              <span class="member-shortcut-arrow" aria-hidden="true">→</span>
+              <strong id="memberDepositsLabel">Deposits</strong>
+              <span id="memberDepositStatus" class="member-shortcut-note">Loading history…</span>
+            </a>
+            <a class="member-shortcut member-profile" href="#account" aria-labelledby="memberAccountLabel" aria-describedby="memberName">
+              <span class="member-shortcut-icon member-avatar" id="memberAvatar" aria-hidden="true"></span>
+              <span class="member-shortcut-arrow" aria-hidden="true">→</span>
+              <strong id="memberAccountLabel">Account</strong>
+              <span id="memberName" class="member-shortcut-note"></span>
+            </a>
+          </div>
+
+          <section class="card member-activity" aria-labelledby="memberActivityHeading">
+            <div class="card-head">
+              <h2 id="memberActivityHeading">Recent activity</h2>
+              <a class="btn ghost sm" href="#wallet">View all <span aria-hidden="true">→</span></a>
+            </div>
+            <p id="memberActivityStatus" class="member-activity-status" role="status"></p>
+            <p id="memberActivityEmpty" class="empty hidden">No wallet activity yet.</p>
+            <ul id="memberActivityList" class="member-activity-list hidden"></ul>
+          </section>
+
+        </div>
+      </section>
+
       <!-- ============ NEW ORDER ============ -->
-      <section id="view-new" class="view">
+      <section id="view-new" class="view hidden">
         <div class="new-grid">
           <div class="card form-card">
             <div class="field">
@@ -255,7 +337,7 @@
           </div>
         </div>
         <div class="card mb">
-          <div class="card-head"><h3>Deposit requests</h3></div>
+          <div class="card-head"><h3 id="walletDepositsHeading" tabindex="-1">Deposit requests</h3></div>
           <div class="table-wrap"><table class="results-table" id="depTable"></table></div>
           <div id="depEmpty" class="empty">No deposit requests yet.</div>
         </div>
@@ -320,17 +402,23 @@
 
       <!-- ============ ADMIN DASHBOARD ============ -->
       <section id="view-admin-dashboard" class="view hidden">
-        <div class="stats six" id="dashStats"></div>
-        <div class="two-col">
-          <div class="card">
-            <div class="card-head"><h3>Recent orders</h3><button class="btn ghost sm" data-goto="admin-orders">View all</button></div>
-            <div class="table-wrap"><table class="results-table" id="dashOrders"></table></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Game performance</h3></div>
-            <div class="table-wrap"><table class="results-table" id="dashGames"></table></div>
-          </div>
-        </div>
+        <p id="dashStatus" class="dashboard-status" role="status"></p>
+        <section class="dashboard-section" aria-labelledby="dashFinanceHeading">
+          <h2 id="dashFinanceHeading">Accounts and payments</h2>
+          <dl class="dashboard-metrics finance-metrics" id="dashFinance"></dl>
+        </section>
+        <section class="dashboard-section" aria-labelledby="dashActivityHeading">
+          <h2 id="dashActivityHeading">Order activity</h2>
+          <dl class="dashboard-metrics" id="dashStats"></dl>
+        </section>
+        <section class="card dashboard-section">
+          <div class="card-head"><h2 id="dashOrdersHeading">Recent orders</h2><button class="btn ghost sm" data-goto="admin-orders" aria-label="View all orders">View all</button></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="dashOrdersHeading"><table class="results-table" id="dashOrders"></table></div>
+        </section>
+        <section class="card dashboard-section">
+          <div class="card-head"><h2 id="dashGamesHeading">Game performance</h2></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-labelledby="dashGamesHeading"><table class="results-table" id="dashGames"></table></div>
+        </section>
       </section>
 
       <!-- ============ ADMIN GAMES ============ -->
@@ -432,6 +520,21 @@
         </div>
       </section>
     </main>
+    <nav class="member-dock" aria-label="Account shortcuts">
+      <a href="#dashboard">
+        <span class="member-dock-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7m-2-1.5V20H5V8.5M9 20v-4a3 3 0 0 1 6 0v4"/></svg></span>
+        <span>Dashboard</span>
+      </a>
+      <a class="member-dock-wallet" href="#wallet">
+        <img class="member-dock-mascot" src="/assets/wallet-friend.webp" alt="" width="420" height="416" decoding="async" loading="lazy">
+        <span class="member-dock-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h14a1 1 0 0 1 1 1v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7m13 8h2"/></svg></span>
+        <span>Wallet</span>
+      </a>
+      <a href="#account">
+        <span class="member-dock-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v1"/></svg></span>
+        <span>Account</span>
+      </a>
+    </nav>
   </div>
 
   <!-- ================= MODAL ================= -->
