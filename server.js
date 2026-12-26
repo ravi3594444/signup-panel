@@ -179,6 +179,7 @@ function publicSettings() {
     pay_qr: s.pay_qr || '',
     worker_concurrency: s.worker_concurrency || 0,
     browser_light: s.browser_light !== false,
+    browser_fast: s.browser_fast !== false,
   };
 }
 
@@ -714,6 +715,10 @@ admin.put('/settings', (req, res) => {
     s.browser_light = Boolean(body.browser_light);
     config.browserLight = s.browser_light;
   }
+  if (body.browser_fast !== undefined) {
+    s.browser_fast = Boolean(body.browser_fast);
+    config.browserFast = s.browser_fast;
+  }
   saveDB();
   res.json({ settings: publicSettings() });
 });
@@ -745,6 +750,7 @@ app.use((err, req, res, next) => {
 await loadDB();
 if (Number(db.settings.worker_concurrency) >= 1) setConcurrency(db.settings.worker_concurrency);
 if (db.settings.browser_light === false) config.browserLight = false;
+if (db.settings.browser_fast === false) config.browserFast = false;
 recoverInterruptedOrders();
 
 const server = app.listen(config.port, '0.0.0.0', () => {

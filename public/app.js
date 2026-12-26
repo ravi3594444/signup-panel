@@ -1363,6 +1363,7 @@ async function loadAdminSettings() {
     $('#stRegOpen').checked = s.registrations_open !== false;
     $('#stWorkers').value = String(i.concurrency || s.worker_concurrency || 2);
     $('#stBrowserLight').checked = s.browser_light !== false;
+    $('#stBrowserFast').checked = s.browser_fast !== false;
     const dbInfo = i.database || {};
     const dbText = dbInfo.configured
       ? `${titleCase(dbInfo.backend)} (${esc(dbInfo.table || 'panel_store')}) · connected`
@@ -1403,6 +1404,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
         registrations_open: $('#stRegOpen').checked,
         worker_concurrency: Math.round(Number($('#stWorkers').value) || 0) || undefined,
         browser_light: $('#stBrowserLight').checked,
+        browser_fast: $('#stBrowserFast').checked,
       },
     });
     state.config = await api('/api/config');
