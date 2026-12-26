@@ -128,7 +128,7 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `MAX_QUANTITY` | `100` | Max quantity per order (1–200) |
 | `HEADLESS` | `true` | Browser worker visibility |
 | `PROXY_ENABLED` | `true` | Set `false` to bypass proxies and connect directly without deleting credentials |
-| `PROXY_PROVIDER` | `auto` | `auto` (Decodo > ScrapeOps > free list), `decodo`, `scrapeops`, `list` (free public datacenter proxies) or `none` |
+| `PROXY_PROVIDER` | `auto` | `auto` (Decodo > ScrapeOps > free list), `decodo`, `scrapeops`, `list` (free public datacenter proxies), `hybrid` (free datacenter IP first → paid residential fallback) or `none` |
 | `FREE_PROXY_LIST_URL` | built-in public lists | Comma/space separated list URLs (`ip:port` or `http://ip:port` lines) for the free datacenter pool |
 | `FREE_PROXY_LIST` | — | Inline `ip:port,ip:port` list |
 | `FREE_PROXY_COUNTRY` | empty (any) | Two-letter country filter for the free pool (e.g. `IN`) |

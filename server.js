@@ -635,7 +635,7 @@ admin.post('/proxy/test', async (req, res) => {
   }
   const started = Date.now();
   // Free datacenter proxies are flaky: try up to 3 different IPs before giving up.
-  const attempts = px.provider === 'list' ? 3 : 1;
+  const attempts = (px.provider === 'list' || px.provider === 'hybrid') ? 3 : 1;
   let last = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const session = newSessionId();
@@ -645,7 +645,7 @@ admin.post('/proxy/test', async (req, res) => {
       proxy = await acquireProxy(session);
       if (!proxy) {
         last = { ok: false, configured: true, proxy: px, error: px.provider === 'list' ? 'No alive free proxy found in the pool right now' : 'Proxy credentials incomplete', attempt, duration_ms: Date.now() - started };
-        if (px.provider === 'list' && attempt < attempts) { await new Promise((r) => setTimeout(r, 600)); continue; }
+        if (px.provider === 'list' || px.provider === 'hybrid') { await new Promise((r) => setTimeout(r, 600)); if (attempt < attempts) continue; }
         return res.json(last);
       }
       ctx = await pwRequest.newContext({

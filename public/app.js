@@ -231,7 +231,7 @@ function renderUserChip() {
   const proxy = cfg.proxy || {};
   const proxyLabel = proxy.label || 'Residential';
   const proxyPaused = !proxy.configured && Boolean(proxy.available_provider);
-  const proxyIsList = proxy.provider === 'list';
+  const proxyIsList = proxy.provider === 'list' || proxy.provider === 'hybrid';
   const proxyCountry = proxy.country && proxy.country !== 'any' ? ` · ${proxy.country.toUpperCase()}` : '';
   const proxyLive = proxyIsList && proxy.pool_alive !== undefined ? ` · ${proxy.pool_alive} live` : '';
   $('#proxyBadge').textContent = proxy.configured
@@ -403,7 +403,7 @@ function updateSummary() {
   $('#sumEta').textContent = estimateEta(qty, state.speed);
   const px = state.config?.proxy || {};
   $('#sumProxy').textContent = px.configured
-    ? (px.provider === 'list'
+    ? ((px.provider === 'list' || px.provider === 'hybrid')
       ? `${px.label || 'Free datacenter pool'}${px.pool_alive !== undefined ? ` (${px.pool_alive} live IPs)` : ''}`
       : `${px.label || 'Residential'} residential${px.country && px.country !== 'any' ? ' · ' + px.country.toUpperCase() : ''}`)
     : px.available_provider ? `Direct (${px.label} paused)` : 'Direct (proxy not configured)';
@@ -1082,7 +1082,7 @@ async function loadAdminSettings() {
     $('#stRegOpen').checked = s.registrations_open !== false;
     const px = i.proxy || {};
     let pxText;
-    if (px.configured && px.provider === 'list') {
+    if (px.configured && (px.provider === 'list' || px.provider === 'hybrid')) {
       pxText = `${esc(px.label || 'Free datacenter pool')} · ${esc(px.pool_alive ?? 0)} alive / ${esc(px.pool_tested ?? 0)} tested${px.pool_last_refresh_at ? ' · refreshed ' + esc(new Date(px.pool_last_refresh_at).toLocaleTimeString()) : ''}${px.country && px.country !== 'any' ? ` · ${esc(px.country.toUpperCase())} only` : ''}`;
     } else if (px.configured) {
       pxText = `${esc(px.label || 'Residential')} · ${esc(px.host)}:${esc(px.port)} · ${esc((px.country || 'any').toUpperCase())}`;
