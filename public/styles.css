@@ -885,6 +885,10 @@ textarea { width: 100%; background: var(--bg-2); border: 1px solid var(--line-2)
   content-visibility: auto;
   contain-intrinsic-size: auto none auto 3.25rem;
 }
+#gamePickerMenu .game-option {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 3rem;
+}
 .modal-card {
   contain: layout style;
 }

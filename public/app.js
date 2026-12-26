@@ -30,7 +30,7 @@ function gameLogoHtml(g) {
   const url = gameLogoUrl(g);
   const initial = esc((g?.name || '?').trim().slice(0, 1).toUpperCase() || '?');
   const img = url
-    ? `<img class="game-logo" src="${esc(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.classList.add('broken')">`
+    ? `<img class="game-logo" src="${esc(url)}" alt="" width="28" height="28" loading="lazy" decoding="async" fetchpriority="low" referrerpolicy="no-referrer" onerror="this.classList.add('broken')">`
     : '';
   return `<span class="game-logo-wrap" aria-hidden="true">${img}<span class="game-logo-fallback">${initial}</span></span>`;
 }
@@ -58,9 +58,10 @@ const state = {
 /* HTTP                                                                */
 /* ------------------------------------------------------------------ */
 
-async function api(path, { method = 'GET', body } = {}) {
+async function api(path, { method = 'GET', body, signal } = {}) {
   const res = await fetch(path, {
     method,
+    signal,
     credentials: 'same-origin',
     headers: body !== undefined ? { 'content-type': 'application/json' } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -270,9 +271,9 @@ function defaultView() {
 }
 
 async function boot() {
-  const data = await api('/api/auth/me');
+  const [data, cfg] = await Promise.all([api('/api/auth/me'), api('/api/config')]);
   state.me = data.user;
-  state.config = await api('/api/config');
+  state.config = cfg;
   $('#authScreen').classList.add('hidden');
   $('#app').classList.remove('hidden');
   renderUserChip();
@@ -407,10 +408,20 @@ document.addEventListener('click', (e) => {
 /* ------------------------------------------------------------------ */
 
 let gameCatalog = [];
+const gameById = new Map();
+let gameCatalogVersion = 0;
+let gamePickerBuiltVersion = -1;
+let lastPickerCurrentKey = '';
 
 async function loadGames() {
   const data = await api('/api/games');
   gameCatalog = data.games || [];
+  gameById.clear();
+  for (const g of gameCatalog) {
+    if (g?.id) gameById.set(g.id, g);
+  }
+  gameCatalogVersion++;
+  lastPickerCurrentKey = '';
   populateGameSelect();
 }
 
@@ -428,7 +439,15 @@ function renderGamePickerCurrent() {
   const g = selectedGame();
   const cur = $('#gamePickerCurrent');
   if (!cur) return;
-  if (!g) { cur.innerHTML = '<span class="game-option-name">No services available</span>'; return; }
+  if (!g) {
+    if (lastPickerCurrentKey === 'none') return;
+    lastPickerCurrentKey = 'none';
+    cur.innerHTML = '<span class="game-option-name">No services available</span>';
+    return;
+  }
+  const key = `${g.id}|${g.name}|${g.category || ''}|${g.price_different_paise || 0}|${g.logo_url || ''}`;
+  if (key === lastPickerCurrentKey) return;
+  lastPickerCurrentKey = key;
   cur.innerHTML = `${gameLogoHtml(g)}<span class="game-option-text"><span class="game-option-name">${esc(g.name)}</span><span class="game-option-meta">${esc(g.category || 'General')} · ${money(g.price_different_paise)} / signup</span></span>`;
 }
 
@@ -457,11 +476,13 @@ function populateGameSelect() {
     state.selectedGameId = null;
     sel.innerHTML = '<option value="">No services available</option>';
     menu.innerHTML = '<div class="game-picker-empty">No services available</div>';
+    gamePickerBuiltVersion = gameCatalogVersion;
     renderGamePickerCurrent();
     updateSummary();
     return;
   }
   const frag = document.createDocumentFragment();
+  const menuFrag = document.createDocumentFragment();
   for (const [cat, list] of groups) {
     const og = document.createElement('optgroup');
     og.label = cat;
@@ -469,7 +490,7 @@ function populateGameSelect() {
     heading.className = 'game-picker-group';
     heading.setAttribute('role', 'presentation');
     heading.textContent = cat;
-    menu.appendChild(heading);
+    menuFrag.appendChild(heading);
     for (const g of list) {
       const opt = document.createElement('option');
       opt.value = g.id;
@@ -482,24 +503,29 @@ function populateGameSelect() {
       item.dataset.gameId = g.id;
       item.setAttribute('aria-selected', 'false');
       item.innerHTML = `${gameLogoHtml(g)}<span class="game-option-text"><span class="game-option-name">${esc(g.name)}</span><span class="game-option-meta">${esc(g.category || 'General')} · ${money(g.price_different_paise)} different · ${money(g.price_same_paise)} same</span></span><span class="game-option-price">${money(g.price_different_paise)}</span>`;
-      menu.appendChild(item);
+      menuFrag.appendChild(item);
     }
     frag.appendChild(og);
   }
   sel.appendChild(frag);
-  state.selectedGameId = gameCatalog.some((g) => g.id === prev) ? prev : gameCatalog[0].id;
+  menu.appendChild(menuFrag);
+  gamePickerBuiltVersion = gameCatalogVersion;
+  state.selectedGameId = gameById.has(prev) ? prev : gameCatalog[0].id;
   sel.value = state.selectedGameId;
   syncGamePickerSelection();
   updateSummary();
 }
 
 function selectedGame() {
-  return gameCatalog.find((g) => g.id === state.selectedGameId) || null;
+  return gameById.get(state.selectedGameId) || null;
 }
 
 function renderNewOrder() {
-  populateGameSelect();
-  updateSummary();
+  if (gamePickerBuiltVersion !== gameCatalogVersion) populateGameSelect();
+  else {
+    syncGamePickerSelection();
+    updateSummary();
+  }
 }
 
 function estimateEta(qty, speed) {
@@ -678,12 +704,17 @@ $$('#ordersScopeTabs button').forEach((b) => b.addEventListener('click', () => {
 }));
 $('#refreshOrders').addEventListener('click', loadOrders);
 
+let ordersInFlight = false;
 async function loadOrders() {
+  if (ordersInFlight) return;
+  ordersInFlight = true;
   try {
     const data = await api(`/api/orders${state.ordersScope === 'all' ? '?all=1' : ''}`);
     renderOrdersList(data.orders || []);
   } catch (err) {
     if (err.status !== 401) toast(err.message, 'err');
+  } finally {
+    ordersInFlight = false;
   }
 }
 
@@ -1270,15 +1301,23 @@ $('#gameForm').addEventListener('submit', async (e) => {
 
 let userSearchTimer = null;
 let adminUsersCache = [];
+let adminUsersAbort = null;
 
 async function loadAdminUsers() {
+  if (adminUsersAbort) adminUsersAbort.abort();
+  const controller = new AbortController();
+  adminUsersAbort = controller;
   try {
     const q = $('#userSearch').value.trim();
-    const data = await api(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    const data = await api(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`, { signal: controller.signal });
+    if (adminUsersAbort !== controller) return;
     adminUsersCache = data.users || [];
     renderAdminUsers(adminUsersCache);
   } catch (err) {
+    if (err.name === 'AbortError') return;
     if (err.status !== 401) toast(err.message, 'err');
+  } finally {
+    if (adminUsersAbort === controller) adminUsersAbort = null;
   }
 }
 

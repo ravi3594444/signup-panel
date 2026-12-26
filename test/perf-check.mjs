@@ -79,6 +79,8 @@ const server = spawn(process.execPath, ['server.js'], {
     SHOTS_MAX_FILES: '10',
     DEMO_RATE_LIMIT_MAX: '3',
     DEMO_RATE_LIMIT_WINDOW_MS: '60000',
+    AUTH_RATE_LIMIT_MAX: '8',
+    AUTH_RATE_LIMIT_WINDOW_MS: '60000',
     WORKER_CONCURRENCY: '2',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -101,7 +103,17 @@ try {
 
   console.log('— health & persistence hygiene');
   const health = await (await fetch(BASE + '/api/health')).json();
-  check(health.ok === true && typeof health.memory_rss_mb === 'number' && health.db_backend === 'file' && health.db_bytes > 0, 'extended /api/health payload', JSON.stringify(health));
+  check(
+    health.ok === true
+    && typeof health.memory_rss_mb === 'number'
+    && health.db_backend === 'file'
+    && health.db_bytes > 0
+    && health.queue
+    && typeof health.queue.live_orders === 'number'
+    && typeof health.queue.active_workers === 'number',
+    'extended /api/health payload incl. queue stats',
+    JSON.stringify(health),
+  );
 
   await sleep(500);
   const rawDb = fs.readFileSync(path.join(DATA_DIR, 'db.json'), 'utf8');
@@ -117,6 +129,16 @@ try {
   check(appBr.status === 200 && appBr.headers['content-encoding'] === 'br', 'brotli compression on /app.js', String(appBr.headers['content-encoding']));
   check(appBr.body.length < appBrRaw.length * 0.5, 'brotli reduced /app.js by >50%', `${appBr.body.length} vs ${appBrRaw.length}`);
   check(/max-age=3600/i.test(String(appBr.headers['cache-control'] || '')), 'Cache-Control max-age=3600 on /app.js', String(appBr.headers['cache-control']));
+  check(
+    appBr.headers['x-content-type-options'] === 'nosniff'
+    && appBr.headers['x-frame-options'] === 'SAMEORIGIN'
+    && appBr.headers['referrer-policy'] === 'strict-origin-when-cross-origin',
+    'baseline security headers present',
+    JSON.stringify({ xcto: appBr.headers['x-content-type-options'], xfo: appBr.headers['x-frame-options'], rp: appBr.headers['referrer-policy'] }),
+  );
+  // Second request without If-None-Match should hit the ETag compression LRU cache.
+  const appBr2 = await rawGet('/app.js', { 'accept-encoding': 'br' });
+  check(appBr2.status === 200 && appBr2.headers['content-encoding'] === 'br' && appBr2.body.length === appBr.body.length, 'repeat brotli request matches cached compressed output');
 
   const appGzip = await rawGet('/app.js', { 'accept-encoding': 'gzip' });
   check(appGzip.status === 200 && appGzip.headers['content-encoding'] === 'gzip', 'gzip compression on /app.js', String(appGzip.headers['content-encoding']));
@@ -149,6 +171,48 @@ try {
 
   const settingsRes = await (await fetch(BASE + '/api/admin/settings', { headers: { cookie } })).json();
   check(settingsRes?.integrations?.storage?.shots_pruned === 2, 'admin integrations.storage reports pruned shots', JSON.stringify(settingsRes?.integrations?.storage));
+  check(
+    settingsRes?.integrations?.http_cache && settingsRes.integrations.http_cache.cache_hits >= 1,
+    'admin integrations.http_cache reports LRU compression cache hit',
+    JSON.stringify(settingsRes?.integrations?.http_cache),
+  );
+  check(settingsRes?.integrations?.cache && typeof settingsRes.integrations.cache.enabled === 'boolean', 'existing integrations.cache preserved');
+
+  // Verify O(1) indexed referral, deposit, gift and wallet lookups
+  const regRef1 = await fetch(BASE + '/api/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'idx_one', password: 'password123' }),
+  });
+  const regRef1Cookie = (regRef1.headers.get('set-cookie') || '').match(/sp_session=([^;]+)/)?.[1] || '';
+  const ref1User = (await regRef1.json()).user;
+  const regRef2 = await fetch(BASE + '/api/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'idx_two', password: 'password123', referral_code: ref1User.referral_code }),
+  });
+  check(regRef2.status === 201, 'referred user registered via indexed referral code');
+  const refsData = await (await fetch(BASE + '/api/referrals', { headers: { cookie: `sp_session=${regRef1Cookie}` } })).json();
+  check(refsData.referred_count === 1 && refsData.referred[0]?.username === 'idx_two', 'indexed /api/referrals returns referred user', JSON.stringify(refsData));
+  const depReq = await fetch(BASE + '/api/wallet/deposit', {
+    method: 'POST',
+    headers: { cookie: `sp_session=${regRef1Cookie}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ amount_paise: 2000, method: 'upi', reference: 'IDXUTR1234' }),
+  });
+  check(depReq.status === 201, 'indexed deposit created');
+  const walData = await (await fetch(BASE + '/api/wallet', { headers: { cookie: `sp_session=${regRef1Cookie}` } })).json();
+  check(walData.deposits.length === 1 && walData.transactions.length >= 2, 'indexed /api/wallet returns deposits and transactions', JSON.stringify({ d: walData.deposits.length, t: walData.transactions.length }));
+  const gcCreate = await (await fetch(BASE + '/api/admin/gift-codes', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ amount_paise: 500, max_claims: 2, code: 'IDXCODE' }),
+  })).json();
+  const gcRedeem = await fetch(BASE + '/api/gift/redeem', {
+    method: 'POST',
+    headers: { cookie: `sp_session=${regRef1Cookie}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ code: gcCreate.gift_code.code }),
+  });
+  check(gcRedeem.status === 200, 'indexed gift code redeemed');
 
   // Create a demo order and verify SSE stream pushes event: order
   await fetch(BASE + '/api/admin/users/' + (await (await fetch(BASE + '/api/auth/me', { headers: { cookie } })).json()).user.id + '/credit', {
@@ -207,6 +271,23 @@ try {
 
   const resetRes = await (await fetch(BASE + '/demo/api/reset', { method: 'POST' })).json();
   check(resetRes.ok === true, '/demo/api/reset clears lab state');
+
+  console.log('— auth endpoint rate limiter');
+  let got429 = false;
+  let authRa = 0;
+  for (let i = 0; i < 8; i++) {
+    const lr = await fetch(BASE + '/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'nobody', password: 'wrongpassword' }),
+    });
+    if (lr.status === 429) {
+      got429 = true;
+      authRa = Number(lr.headers.get('retry-after') || 0);
+      break;
+    }
+  }
+  check(got429 && authRa >= 1, 'auth login rate limiter returns 429 + Retry-After', `got429=${got429} ra=${authRa}`);
 
   console.log(failures === 0 ? '\nALL PERF CHECKS PASSED' : `\n${failures} PERF CHECK(S) FAILED`);
 } catch (err) {

@@ -3,13 +3,18 @@ import express from 'express';
 import { config, ROOT_DIR, proxyConfigured, proxyProvider } from './lib/config.js';
 import {
   db, loadDB, saveDB, flushDB, shotsDirPath, defaultSettings,
-  getOrdersRevision, getUserById, getUserByLogin, addUserToDB,
-  getGameById, addGameToDB, removeGameFromDB, storeStats,
+  getOrdersRevision, getUserById, getUserByLogin, getUserByReferralCode,
+  getReferredUsers, addUserToDB, getGameById, addGameToDB, removeGameFromDB,
+  getGiftCodeByCode, addGiftCodeToDB, removeGiftCodeFromDB,
+  getDepositById, addDepositToDB, getUserDeposits, getUserTransactions,
+  storeStats,
 } from './lib/store.js';
-import { compressionMiddleware } from './lib/httpPerf.js';
+import {
+  compressionMiddleware, compressionStats, securityHeadersMiddleware, createRateLimiter,
+} from './lib/httpPerf.js';
 import { dbBackendInfo } from './lib/dbBackend.js';
 import { cacheInfo } from './lib/browserCache.js';
-import { hashPassword, verifyPassword, newId, randomCode } from './lib/password.js';
+import { hashPasswordAsync, verifyPasswordAsync, newId, randomCode } from './lib/password.js';
 import {
   attachUser, requireAuth, requireAdmin, createSession, destroySession, publicUser,
 } from './lib/auth.js';
@@ -18,7 +23,7 @@ import { acquireProxy, reportProxyResult, newSessionId, proxySummary } from './l
 import { startProxyPoolKeeper } from './lib/proxyPool.js';
 import { request as pwRequest } from 'playwright';
 import {
-  createOrder, cancelOrder, getOrder, listOrders, recoverInterruptedOrders, setConcurrency,
+  createOrder, cancelOrder, getOrder, listOrders, recoverInterruptedOrders, setConcurrency, queueStats,
 } from './lib/queue.js';
 import { registerDemoRoutes } from './lib/demo.js';
 import { closeBrowser } from './lib/browser.js';
@@ -27,9 +32,16 @@ const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.set('etag', 'weak');
+app.use(securityHeadersMiddleware());
 app.use(express.json({ limit: '2mb' }));
 app.use(compressionMiddleware({ threshold: 1024 }));
 app.use(attachUser);
+
+const authLimiter = createRateLimiter({
+  windowMs: config.authRateLimitWindowMs,
+  max: config.authRateLimitMax,
+  message: 'Too many authentication attempts. Please try again shortly.',
+});
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -104,6 +116,7 @@ app.get('/api/health', (req, res) => {
     memory_rss_mb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
     db_backend: dbi.backend,
     db_bytes: st.db_bytes,
+    queue: queueStats(),
   });
 });
 
@@ -126,7 +139,7 @@ app.get('/api/config', (req, res) => {
 /* Auth                                                                */
 /* ------------------------------------------------------------------ */
 
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', authLimiter, async (req, res) => {
   const s = db.settings || {};
   if (s.registrations_open === false) return res.status(403).json({ error: 'New registrations are currently closed.' });
   const username = String(req.body?.username || '').trim().toLowerCase();
@@ -140,15 +153,18 @@ app.post('/api/auth/register', (req, res) => {
 
   let referrer = null;
   if (refCode) {
-    referrer = db.users.find((u) => u.referral_code === refCode) || null;
+    referrer = getUserByReferralCode(refCode);
     if (!referrer) return res.status(400).json({ error: 'Referral code not found.' });
   }
+
+  const passwordHash = await hashPasswordAsync(password);
+  if (getUserByLogin(username)) return res.status(409).json({ error: 'That username is already taken.' });
 
   const user = {
     id: newId(),
     username,
     email,
-    password_hash: hashPassword(password),
+    password_hash: passwordHash,
     role: 'user',
     balance_paise: 0,
     referral_code: randomCode(8),
@@ -171,12 +187,12 @@ app.post('/api/auth/register', (req, res) => {
   res.status(201).json({ user: publicUser(user) });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', authLimiter, async (req, res) => {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!username || !password) return res.status(400).json({ error: 'Username and password are required.' });
   const user = getUserByLogin(username);
-  if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'Wrong username or password.' });
+  if (!user || !(await verifyPasswordAsync(password, user.password_hash))) return res.status(401).json({ error: 'Wrong username or password.' });
   if (user.disabled) return res.status(403).json({ error: 'This account has been disabled.' });
   createSession(res, user, req);
   res.json({ user: publicUser(user) });
@@ -191,12 +207,12 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
   res.json({ user: publicUser(req.user), settings: publicSettings() });
 });
 
-app.post('/api/auth/password', requireAuth, (req, res) => {
+app.post('/api/auth/password', requireAuth, async (req, res) => {
   const current = String(req.body?.current || '');
   const next = String(req.body?.next || '');
-  if (!verifyPassword(current, req.user.password_hash)) return res.status(400).json({ error: 'Current password is wrong.' });
+  if (!(await verifyPasswordAsync(current, req.user.password_hash))) return res.status(400).json({ error: 'Current password is wrong.' });
   if (next.length < 6 || next.length > 72) return res.status(400).json({ error: 'New password must be at least 6 characters.' });
-  req.user.password_hash = hashPassword(next);
+  req.user.password_hash = await hashPasswordAsync(next);
   saveDB();
   res.json({ ok: true });
 });
@@ -285,10 +301,16 @@ api.post('/orders', (req, res) => {
       quantity: qtyNum,
     });
     if (ikey) {
-      idempotency.set(idemKey(req.user.id, String(ikey).slice(0, 80)), { orderId: order.id, at: Date.now() });
+      const now = Date.now();
+      idempotency.set(idemKey(req.user.id, String(ikey).slice(0, 80)), { orderId: order.id, at: now });
       if (idempotency.size > 500) {
-        const first = idempotency.keys().next().value;
-        idempotency.delete(first);
+        for (const [k, v] of idempotency) {
+          if (now - v.at >= 10 * 60 * 1000) idempotency.delete(k);
+        }
+        while (idempotency.size > 500) {
+          const first = idempotency.keys().next().value;
+          idempotency.delete(first);
+        }
       }
     }
     res.status(201).json({ order });
@@ -316,6 +338,7 @@ api.get('/orders/:id/stream', (req, res) => {
   const initial = getOrder(req.params.id);
   if (!initial || !canSeeOrder(req.user, initial)) return res.status(404).json({ error: 'Order not found.' });
 
+  req.setTimeout?.(0);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -404,8 +427,8 @@ api.get('/orders/:id/download', (req, res) => {
 /* ---------------------------- Wallet ------------------------------ */
 
 api.get('/wallet', (req, res) => {
-  const txs = db.transactions.filter((t) => t.user_id === req.user.id).slice(0, 100).map(publicTx);
-  const deps = db.deposits.filter((d) => d.user_id === req.user.id).slice(0, 30).map(publicDeposit);
+  const txs = getUserTransactions(req.user.id, 100).map(publicTx);
+  const deps = getUserDeposits(req.user.id, 30).map(publicDeposit);
   res.json({ balance_paise: req.user.balance_paise || 0, transactions: txs, deposits: deps, min_deposit_paise: db.settings.min_deposit_paise || 1000, pay_note: db.settings.pay_note || '', pay_qr: db.settings.pay_qr || '' });
 });
 
@@ -424,7 +447,7 @@ api.post('/wallet/deposit', (req, res) => {
   const method = ['upi', 'bank', 'usdt'].includes(req.body?.method) ? req.body.method : 'upi';
   const txnRef = String(req.body?.reference || '').trim().slice(0, 60);
   if (txnRef.length < 4) return res.status(400).json({ error: 'Enter the UPI / bank transaction reference (UTR).' });
-  if (db.deposits.some((d) => d.user_id === req.user.id && d.txn_reference === txnRef && d.status !== 'rejected')) {
+  if (getUserDeposits(req.user.id, 1000).some((d) => d.txn_reference === txnRef && d.status !== 'rejected')) {
     return res.status(409).json({ error: 'That transaction reference has already been submitted.' });
   }
   const dep = {
@@ -439,13 +462,13 @@ api.post('/wallet/deposit', (req, res) => {
     note: '',
     created_at: nowIso(),
   };
-  db.deposits.unshift(dep);
+  addDepositToDB(dep);
   saveDB();
   res.status(201).json({ deposit: publicDeposit(dep) });
 });
 
 api.get('/referrals', (req, res) => {
-  const referred = db.users.filter((u) => u.referred_by === req.user.id);
+  const referred = getReferredUsers(req.user.id);
   res.json({
     code: req.user.referral_code,
     earnings_paise: req.user.referral_earnings_paise || 0,
@@ -458,7 +481,8 @@ api.get('/referrals', (req, res) => {
 api.post('/gift/redeem', (req, res) => {
   const code = String(req.body?.code || '').trim().toUpperCase();
   if (!code) return res.status(400).json({ error: 'Enter a gift code.' });
-  const gift = db.gift_codes.find((g) => g.code === code && g.active !== false);
+  const foundGift = getGiftCodeByCode(code);
+  const gift = foundGift && foundGift.active !== false ? foundGift : null;
   if (!gift) return res.status(404).json({ error: 'Gift code not found or inactive.' });
   gift.claims = gift.claims || [];
   if (gift.claims.some((c) => c.user_id === req.user.id)) return res.status(400).json({ error: 'You have already redeemed this code.' });
@@ -479,19 +503,26 @@ const admin = express.Router();
 admin.use(requireAdmin);
 
 admin.get('/stats', (req, res) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const ordersToday = db.orders.filter((o) => new Date(o.created_at) >= today).length;
-  let success = 0, failed = 0, otp = 0;
+  const todayMs = new Date().setHours(0, 0, 0, 0);
+  let ordersToday = 0, activeOrders = 0, success = 0, failed = 0, otp = 0, revenue = 0;
   for (const o of db.orders) {
+    if (Date.parse(o.created_at || '') >= todayMs) ordersToday++;
+    if (o.status === 'queued' || o.status === 'running') activeOrders++;
+    revenue += Math.max(0, (o.total_paise || 0) - (o.refunded_paise || 0));
     for (const r of o.results || []) {
       if (r.status === 'success') success++;
       else if (r.status === 'otp_required') otp++;
       else failed++;
     }
   }
+  let pendingCount = 0, pendingAmount = 0;
+  for (const d of db.deposits) {
+    if (d.status === 'pending') {
+      pendingCount++;
+      pendingAmount += d.amount_paise;
+    }
+  }
   const processed = success + failed + otp;
-  const revenue = db.orders.reduce((sum, o) => sum + Math.max(0, (o.total_paise || 0) - (o.refunded_paise || 0)), 0);
   const recent = db.orders.slice(0, 8).map((o) => ({
     id: o.id, reference: o.reference, username: o.username || '', target_name: o.target_name, quantity: o.quantity, status: o.status,
     summary: o.summary || {}, total_paise: o.total_paise || 0, refunded_paise: o.refunded_paise || 0, created_at: o.created_at,
@@ -512,10 +543,10 @@ admin.get('/stats', (req, res) => {
     revenue_paise: revenue,
     wallet_liability_paise: db.users.reduce((sum, u) => sum + (u.balance_paise || 0), 0),
     pending_deposits: {
-      count: db.deposits.filter((d) => d.status === 'pending').length,
-      amount_paise: db.deposits.filter((d) => d.status === 'pending').reduce((sum, d) => sum + d.amount_paise, 0),
+      count: pendingCount,
+      amount_paise: pendingAmount,
     },
-    active_orders: db.orders.filter((o) => ['queued', 'running'].includes(o.status)).length,
+    active_orders: activeOrders,
     recent_orders: recent,
     games,
   });
@@ -678,7 +709,7 @@ admin.get('/deposits', (req, res) => {
 });
 
 admin.post('/deposits/:id/:action', (req, res) => {
-  const dep = db.deposits.find((d) => d.id === req.params.id);
+  const dep = getDepositById(req.params.id);
   if (!dep) return res.status(404).json({ error: 'Deposit not found.' });
   if (dep.status !== 'pending') return res.status(400).json({ error: `Deposit is already ${dep.status}.` });
   const action = req.params.action;
@@ -711,17 +742,16 @@ admin.post('/gift-codes', (req, res) => {
   let code = String(req.body?.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!code) code = randomCode(8);
   if (code.length < 4 || code.length > 20) return res.status(400).json({ error: 'Gift code must be 4–20 letters/numbers.' });
-  if (db.gift_codes.some((g) => g.code === code)) return res.status(409).json({ error: 'That gift code already exists.' });
+  if (getGiftCodeByCode(code)) return res.status(409).json({ error: 'That gift code already exists.' });
   const gift = { id: newId(6), code, amount_paise: amount, max_claims: maxClaims, claims: [], active: true, created_by: req.user.username, created_at: nowIso() };
-  db.gift_codes.unshift(gift);
+  addGiftCodeToDB(gift);
   saveDB();
   res.status(201).json({ gift_code: gift });
 });
 
 admin.delete('/gift-codes/:id', (req, res) => {
-  const idx = db.gift_codes.findIndex((g) => g.id === req.params.id);
-  if (idx < 0) return res.status(404).json({ error: 'Gift code not found.' });
-  db.gift_codes.splice(idx, 1);
+  const removed = removeGiftCodeFromDB(req.params.id);
+  if (!removed) return res.status(404).json({ error: 'Gift code not found.' });
   saveDB();
   res.json({ ok: true });
 });
@@ -737,6 +767,7 @@ admin.get('/settings', (req, res) => {
       proxy: proxySummary(),
       database: dbBackendInfo(),
       storage: storeStats(),
+      http_cache: compressionStats(),
       two_captcha: Boolean(config.twoCaptchaKey),
       concurrency: config.concurrency,
       max_quantity: config.maxQuantity,
@@ -882,6 +913,9 @@ const server = app.listen(config.port, '0.0.0.0', () => {
   console.log(`[server] proxy: ${pxDesc} | 2captcha: ${config.twoCaptchaKey ? 'on' : 'off'} | concurrency: ${config.concurrency} | admin: ${config.adminUsername} | db: ${dbi.configured ? dbi.backend + ' (' + dbi.table + ')' : 'local file'}`);
   if (config.proxyEnabled && proxyProvider() === 'list') startProxyPoolKeeper();
 });
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 30000;
 
 function shutdown(signal) {
   console.log(`[server] ${signal} received, shutting down`);
