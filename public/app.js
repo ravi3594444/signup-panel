@@ -13,6 +13,28 @@ const fmtDate = (iso) => {
 };
 const titleCase = (s) => String(s || '').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
+/* Service logos: catalog logo if available, otherwise the site's favicon. */
+function gameLogoUrl(g) {
+  if (!g) return '';
+  if (g.logo_url) return g.logo_url;
+  const raw = g.url || '';
+  try {
+    const u = new URL(raw, location.origin);
+    if (/^https?:$/.test(u.protocol) && !/^(127\.0\.0\.1|localhost)$/i.test(u.hostname)) {
+      return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(u.hostname)}&sz=64`;
+    }
+  } catch {}
+  return '';
+}
+function gameLogoHtml(g) {
+  const url = gameLogoUrl(g);
+  const initial = esc((g?.name || '?').trim().slice(0, 1).toUpperCase() || '?');
+  const img = url
+    ? `<img class="game-logo" src="${esc(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.classList.add('broken')">`
+    : '';
+  return `<span class="game-logo-wrap" aria-hidden="true">${img}<span class="game-logo-fallback">${initial}</span></span>`;
+}
+
 const state = {
   me: null,
   config: null,
@@ -388,34 +410,82 @@ async function loadGames() {
   populateGameSelect();
 }
 
+function gamePickerSetOpen(open) {
+  const btn = $('#gamePickerBtn');
+  const menu = $('#gamePickerMenu');
+  menu.classList.toggle('hidden', !open);
+  btn.setAttribute('aria-expanded', String(open));
+  if (open && state.selectedGameId) {
+    menu.querySelector(`.game-option[data-game-id="${CSS.escape(state.selectedGameId)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function renderGamePickerCurrent() {
+  const g = selectedGame();
+  const cur = $('#gamePickerCurrent');
+  if (!cur) return;
+  if (!g) { cur.innerHTML = '<span class="game-option-name">No services available</span>'; return; }
+  cur.innerHTML = `${gameLogoHtml(g)}<span class="game-option-text"><span class="game-option-name">${esc(g.name)}</span><span class="game-option-meta">${esc(g.category || 'General')} · ${money(g.price_different_paise)} / signup</span></span>`;
+}
+
+function syncGamePickerSelection() {
+  $$('#gamePickerMenu .game-option').forEach((el) => {
+    const active = el.dataset.gameId === state.selectedGameId;
+    el.classList.toggle('active', active);
+    el.setAttribute('aria-selected', String(active));
+  });
+  renderGamePickerCurrent();
+}
+
 function populateGameSelect() {
   const sel = $('#gameSelect');
   const prev = state.selectedGameId;
   sel.innerHTML = '';
+  const menu = $('#gamePickerMenu');
+  menu.innerHTML = '';
   const groups = new Map();
   for (const g of gameCatalog) {
     const cat = g.category || 'General';
     if (!groups.has(cat)) groups.set(cat, []);
     groups.get(cat).push(g);
   }
+  if (!gameCatalog.length) {
+    state.selectedGameId = null;
+    sel.innerHTML = '<option value="">No services available</option>';
+    menu.innerHTML = '<div class="game-picker-empty">No services available</div>';
+    renderGamePickerCurrent();
+    updateSummary();
+    return;
+  }
+  const frag = document.createDocumentFragment();
   for (const [cat, list] of groups) {
     const og = document.createElement('optgroup');
     og.label = cat;
+    const heading = document.createElement('div');
+    heading.className = 'game-picker-group';
+    heading.setAttribute('role', 'presentation');
+    heading.textContent = cat;
+    menu.appendChild(heading);
     for (const g of list) {
       const opt = document.createElement('option');
       opt.value = g.id;
       opt.textContent = `${g.name} — ${money(g.price_different_paise)} / signup`;
       og.appendChild(opt);
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'game-option';
+      item.setAttribute('role', 'option');
+      item.dataset.gameId = g.id;
+      item.setAttribute('aria-selected', 'false');
+      item.innerHTML = `${gameLogoHtml(g)}<span class="game-option-text"><span class="game-option-name">${esc(g.name)}</span><span class="game-option-meta">${esc(g.category || 'General')} · ${money(g.price_different_paise)} different · ${money(g.price_same_paise)} same</span></span><span class="game-option-price">${money(g.price_different_paise)}</span>`;
+      menu.appendChild(item);
     }
-    sel.appendChild(og);
+    frag.appendChild(og);
   }
-  if (!gameCatalog.length) {
-    state.selectedGameId = null;
-    sel.innerHTML = '<option value="">No services available</option>';
-  } else {
-    state.selectedGameId = gameCatalog.some((g) => g.id === prev) ? prev : gameCatalog[0].id;
-    sel.value = state.selectedGameId;
-  }
+  sel.appendChild(frag);
+  state.selectedGameId = gameCatalog.some((g) => g.id === prev) ? prev : gameCatalog[0].id;
+  sel.value = state.selectedGameId;
+  syncGamePickerSelection();
   updateSummary();
 }
 
@@ -448,6 +518,7 @@ function updateSummary() {
   $('#priceDiffTag').textContent = game ? money(game.price_different_paise) : '';
   $('#priceSameTag').textContent = game ? money(game.price_same_paise) : '';
   $('#sumTarget').textContent = game ? game.name : '—';
+  renderGamePickerCurrent();
   $('#sumInvite').textContent = $('#inviteCode').value.trim() || (game?.invite_required ? 'Required' : 'Not required');
   $('#sumIp').textContent = ipMode === 'same' ? 'Same IP for all' : 'Different IP each signup';
   $('#sumUnit').textContent = money(unit);
@@ -477,7 +548,40 @@ function updateSummary() {
       : `You need ${money(total - bal)} more in your wallet. Add funds on the Wallet page or redeem a gift code.`;
 }
 
-$('#gameSelect').addEventListener('change', (e) => { state.selectedGameId = e.target.value; state.idemKey = null; updateSummary(); });
+function selectGame(id) {
+  if (!gameCatalog.some((g) => g.id === id)) return;
+  state.selectedGameId = id;
+  state.idemKey = null;
+  $('#gameSelect').value = id;
+  syncGamePickerSelection();
+  updateSummary();
+  gamePickerSetOpen(false);
+}
+$('#gameSelect').addEventListener('change', (e) => selectGame(e.target.value));
+$('#gamePickerBtn').addEventListener('click', () => gamePickerSetOpen($('#gamePickerMenu').classList.contains('hidden')));
+$('#gamePickerBtn').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    gamePickerSetOpen(true);
+    $('#gamePickerMenu .game-option.active')?.focus();
+  } else if (e.key === 'Escape') gamePickerSetOpen(false);
+});
+$('#gamePickerMenu').addEventListener('click', (e) => {
+  const opt = e.target.closest('.game-option[data-game-id]');
+  if (!opt) return;
+  selectGame(opt.dataset.gameId);
+  $('#gamePickerBtn').focus();
+});
+$('#gamePickerMenu').addEventListener('keydown', (e) => {
+  const opts = $$('#gamePickerMenu .game-option');
+  const idx = opts.indexOf(document.activeElement);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const next = (idx + (e.key === 'ArrowDown' ? 1 : -1) + opts.length) % opts.length;
+    opts[next]?.focus();
+  } else if (e.key === 'Escape') { e.preventDefault(); gamePickerSetOpen(false); $('#gamePickerBtn').focus(); }
+});
+document.addEventListener('click', (e) => { if (!e.target.closest('#gamePicker')) gamePickerSetOpen(false); });
 $('#inviteCode').addEventListener('input', () => updateSummary());
 $('#ipChoices').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-ip]');
@@ -1004,7 +1108,7 @@ function renderAdminGames() {
   tbl.innerHTML = `
     <thead><tr><th>Service</th><th>Category</th><th>URL</th><th>Adapter</th><th>Price (diff / same)</th><th>Invite</th><th>Enabled</th><th>Orders</th><th>Success rate</th><th>Actions</th></tr></thead>
     <tbody>${adminGames.map((g) => `<tr>
-      <td><b>${esc(g.name)}</b>${g.builtIn ? ' <span class="pill neutral">built-in</span>' : ''}</td>
+      <td><div class="game-cell">${gameLogoHtml(g)}<div><b>${esc(g.name)}</b>${g.builtIn ? ' <span class="pill neutral">built-in</span>' : ''}</div></div></td>
       <td>${esc(g.category || '')}</td>
       <td class="mono" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(g.url)}</td>
       <td class="mono">${esc(g.adapter || 'browser')}</td>
@@ -1037,6 +1141,7 @@ function openGameForm(game) {
   $('#gfSignup').value = game?.signup_url || '';
   $('#gfAdapter').value = game?.adapter || 'browser';
   $('#gfApiOrigin').value = game?.api_origin || '';
+  $('#gfLogo').value = game?.logo_url || '';
   $('#gfPriceDiff').value = game ? (game.price_different_paise / 100).toFixed(2).replace(/\.00$/, '') : '2';
   $('#gfPriceSame').value = game ? (game.price_same_paise / 100).toFixed(2).replace(/\.00$/, '') : '1.5';
   $('#gfNotes').value = game?.notes || '';
@@ -1060,6 +1165,7 @@ $('#gameForm').addEventListener('submit', async (e) => {
     signup_url: $('#gfSignup').value.trim(),
     adapter: $('#gfAdapter').value,
     api_origin: $('#gfApiOrigin').value.trim(),
+    logo_url: $('#gfLogo').value.trim(),
     price_different_paise: Math.round((Number($('#gfPriceDiff').value) || 0) * 100),
     price_same_paise: Math.round((Number($('#gfPriceSame').value) || 0) * 100),
     notes: $('#gfNotes').value.trim(),

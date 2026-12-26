@@ -196,6 +196,7 @@ api.get('/games', (req, res) => {
       category: g.category || 'General',
       url: g.url,
       domain: g.domain || '',
+      logo_url: g.logo_url || '',
       adapter: g.adapter || 'browser',
       price_different_paise: g.price_different_paise || 0,
       price_same_paise: g.price_same_paise || 0,
@@ -468,6 +469,13 @@ function validateGamePayload(body, { partial = false } = {}) {
         out.api_origin = u.origin;
       } catch { return { error: 'API origin must be a valid http(s) URL.' }; }
     } else out.api_origin = '';
+  }
+  if (!partial || has('logo_url')) {
+    const raw = String(body.logo_url || '').trim();
+    if (raw) {
+      if (!/^(https?:\/\/|data:image\/)/i.test(raw)) return { error: 'Logo URL must be an http(s) URL or a data:image URL.' };
+      out.logo_url = raw.slice(0, 600);
+    } else out.logo_url = '';
   }
   for (const key of ['price_different_paise', 'price_same_paise']) {
     if (!partial || has(key)) {

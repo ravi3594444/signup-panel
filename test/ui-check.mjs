@@ -84,14 +84,28 @@ try {
   check(await page.locator('#view-admin-dashboard').evaluate((el) => el.classList.contains('hidden')), 'non-admin redirected away from admin view');
   check(await page.locator('#view-new').isVisible(), 'non-admin admin-hash falls back to New Order');
 
-  // new order page
+  // new order page — custom service picker with game logos
   await page.click('.nav-item[data-view="new"]');
   await page.waitForSelector('#view-new:not(.hidden)');
-  check(await page.locator('#gameSelect option').count() >= 2, 'games populated in select');
+  check(await page.locator('#gameSelect option').count() >= 45, 'games populated in select (47 services)');
+  check(await page.locator('#gamePickerBtn').isVisible(), 'service picker button visible');
+  await page.click('#gamePickerBtn');
+  await page.waitForSelector('#gamePickerMenu:not(.hidden)');
+  const gameOpts = await page.locator('#gamePickerMenu .game-option').count();
+  check(gameOpts >= 45, 'service picker lists all games', String(gameOpts));
+  const logoImgs = await page.locator('#gamePickerMenu img.game-logo').count();
+  check(logoImgs >= 44, 'game logos rendered in service picker', String(logoImgs));
+  await sleep(2500);
+  const loadedLogos = await page.evaluate(() => [...document.querySelectorAll('#gamePickerMenu img.game-logo')].filter((i) => i.complete && i.naturalWidth > 0).length);
+  check(loadedLogos >= 20, 'game logo images load in service picker', String(loadedLogos));
+  await page.screenshot({ path: path.join(SHOT_DIR, '03-new-order-picker.png'), fullPage: false });
+  await page.click('#gamePickerMenu .game-option[data-game-id="demo"]');
+  await page.waitForSelector('#gamePickerMenu.hidden', { state: 'attached' });
+  check((await page.locator('#gamePickerCurrent').innerText()).includes('Demo Site'), 'selecting a game from picker updates selected service');
+  check((await page.locator('#gameSelect').inputValue()) === 'demo', 'native select synced with picker');
   await page.screenshot({ path: path.join(SHOT_DIR, '03-new-order.png'), fullPage: true });
 
   // create demo order via UI
-  await page.selectOption('#gameSelect', 'demo');
   await sleep(150);
   check(await page.locator('#priceDiffTag').innerText() === '₹1.00', 'price tag shows demo different price', await page.locator('#priceDiffTag').innerText());
   check(!(await page.locator('#startBtn').isDisabled()), 'start button enabled (balance covers order)');
@@ -205,11 +219,14 @@ try {
   await page.waitForSelector('#view-admin-games:not(.hidden)');
   await sleep(600);
   check(await page.locator('#gamesTable tbody tr').count() >= 47, 'admin games table populated (47 services)', String(await page.locator('#gamesTable tbody tr').count()));
+  const adminLogos = await page.locator('#gamesTable img.game-logo').count();
+  check(adminLogos >= 40, 'admin games table shows game logos', String(adminLogos));
   // check webapi adapter metadata shows in the edit form
   await page.click('#gamesTable [data-game-edit="6-club"]');
   await sleep(200);
   check((await page.locator('#gfAdapter').inputValue()) === 'webapi', 'webapi game opens with webapi adapter selected');
   check((await page.locator('#gfApiOrigin').inputValue()) === 'https://api.6club-api.com', 'webapi game shows API origin in admin form', await page.locator('#gfApiOrigin').inputValue());
+  check((await page.locator('#gfLogo').inputValue()).startsWith('http'), 'webapi game shows logo URL in admin form');
 
   // admin approve deposit
   await page.evaluate(() => { location.hash = '#admin-deposits'; });

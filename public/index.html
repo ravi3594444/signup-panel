@@ -185,8 +185,15 @@
         <div class="new-grid">
           <div class="card form-card">
             <div class="field">
-              <label for="gameSelect">Select service</label>
-              <select id="gameSelect"></select>
+              <label id="gamePickerLabel" for="gamePickerBtn">Select service</label>
+              <div class="game-picker" id="gamePicker">
+                <button type="button" class="game-picker-btn" id="gamePickerBtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="gamePickerLabel">
+                  <span class="game-picker-current" id="gamePickerCurrent"></span>
+                  <span class="game-picker-chevron" aria-hidden="true">▾</span>
+                </button>
+                <div class="game-picker-menu hidden" id="gamePickerMenu" role="listbox" aria-labelledby="gamePickerLabel"></div>
+                <select id="gameSelect" class="game-select-native" aria-hidden="true" tabindex="-1"></select>
+              </div>
               <div id="gameNotes" class="hint"></div>
             </div>
 
@@ -433,6 +440,7 @@
             <div class="field"><label for="gfName">Service name</label><input id="gfName" type="text" placeholder="e.g. 13L" maxlength="60" required></div>
             <div class="field"><label for="gfCategory">Category</label><input id="gfCategory" type="text" placeholder="Gaming / Lottery / Demo" maxlength="30"></div>
             <div class="field"><label for="gfUrl">Target URL</label><input id="gfUrl" type="text" placeholder="https://example.com" required></div>
+            <div class="field"><label for="gfLogo">Logo URL <span class="opt">(optional — game favicon shown in the service list)</span></label><input id="gfLogo" type="text" placeholder="https://example.com/logo.png"></div>
             <div class="field"><label for="gfSignup">Direct signup URL <span class="opt">(optional)</span></label><input id="gfSignup" type="text" placeholder="https://example.com/register"></div>
             <div class="field"><label for="gfAdapter">Adapter</label><select id="gfAdapter"><option value="browser">Stealth browser (generic)</option><option value="13l">13L direct API</option><option value="webapi">92GAME/6CLUB direct API</option></select></div>
             <div class="field"><label for="gfApiOrigin">API origin (direct adapters, optional)</label><input id="gfApiOrigin" type="text" placeholder="https://api.example.com"></div>
