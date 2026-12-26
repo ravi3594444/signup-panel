@@ -932,6 +932,9 @@ async function loadWallet() {
     $('#walBal').textContent = money(data.balance_paise);
     $('#walHint').textContent = `Minimum deposit ${money(data.min_deposit_paise)}. Failed signups are refunded automatically.`;
     $('#payNote').textContent = data.pay_note || 'Submit your UPI / bank transaction reference below. Your wallet is credited after the admin verifies the payment.';
+    const qr = data.pay_qr || '';
+    $('#payQrBox').classList.toggle('hidden', !qr);
+    if (qr) $('#payQrImg').src = qr; else $('#payQrImg').removeAttribute('src');
     $('#depAmount').min = String(Math.ceil((data.min_deposit_paise || 100) / 100));
     $('#walMini').innerHTML = `
       <div class="wallet-mini-row"><span>Total credited (deposits + gifts)</span><b>${money((data.transactions || []).filter((t) => ['deposit', 'gift', 'admin_credit'].includes(t.type)).reduce((a, t) => a + Math.max(0, t.amount_paise), 0))}</b></div>
@@ -1352,7 +1355,16 @@ async function loadAdminSettings() {
     $('#stRefBonus').value = (s.referral_bonus_paise / 100).toString();
     $('#stMinDep').value = (s.min_deposit_paise / 100).toString();
     $('#stPayNote').value = s.pay_note || '';
+    adminPayQr = s.pay_qr || '';
+    $('#stPayQrUrl').value = /^https?:\/\//i.test(adminPayQr) ? adminPayQr : '';
+    $('#stPayQrFile').value = '';
+    showError($('#stPayQrError'), '');
+    renderAdminPayQr();
     $('#stRegOpen').checked = s.registrations_open !== false;
+    const dbInfo = i.database || {};
+    const dbText = dbInfo.configured
+      ? `${titleCase(dbInfo.backend)} (${esc(dbInfo.table || 'panel_store')}) · connected`
+      : 'Local JSON file only — set DATABASE_URL (Supabase/Neon) or SUPABASE_URL + key to persist';
     const px = i.proxy || {};
     let pxText;
     if (px.configured && (px.provider === 'list' || px.provider === 'hybrid')) {
@@ -1364,6 +1376,7 @@ async function loadAdminSettings() {
     } else pxText = 'Not configured (direct)';
     $('#integrationsList').innerHTML = `
       <div><span>Residential proxy</span><b style="color:${px.configured ? 'var(--green)' : px.available_provider ? 'var(--amber)' : 'var(--red)'}">${pxText}</b></div>
+      <div><span>Database</span><b style="color:${dbInfo.configured ? 'var(--green)' : 'var(--amber)'}">${dbText}</b></div>
       <div><span>2Captcha fallback</span><b style="color:${i.two_captcha ? 'var(--green)' : 'var(--muted)'}">${i.two_captcha ? 'Configured' : 'Not configured'}</b></div>
       <div><span>Worker concurrency</span><b>${esc(i.concurrency)}</b></div>
       <div><span>Max quantity / order</span><b>${esc(i.max_quantity)}</b></div>`;
@@ -1384,6 +1397,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
         referral_bonus_paise: Math.round((Number($('#stRefBonus').value) || 0) * 100),
         min_deposit_paise: Math.round((Number($('#stMinDep').value) || 0) * 100),
         pay_note: $('#stPayNote').value.trim(),
+        pay_qr: $('#stPayQrUrl').value.trim() || adminPayQr || '',
         registrations_open: $('#stRegOpen').checked,
       },
     });
@@ -1393,6 +1407,58 @@ $('#settingsForm').addEventListener('submit', async (e) => {
   } catch (err) {
     showError($('#stError'), err.message);
   }
+});
+
+let adminPayQr = '';
+function renderAdminPayQr() {
+  const preview = $('#stPayQrPreview');
+  const val = $('#stPayQrUrl').value.trim() || adminPayQr || '';
+  if (val) { preview.src = val; preview.classList.remove('hidden'); }
+  else { preview.removeAttribute('src'); preview.classList.add('hidden'); }
+}
+function resizeQrFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('That file is not a valid image.'));
+      img.onload = () => {
+        const max = 480;
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const cx = canvas.getContext('2d');
+        cx.fillStyle = '#fff'; cx.fillRect(0, 0, w, h);
+        cx.drawImage(img, 0, 0, w, h);
+        let out = canvas.toDataURL('image/png');
+        if (out.length > 1_200_000) out = canvas.toDataURL('image/jpeg', 0.88);
+        resolve(out);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+$('#stPayQrFile').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  showError($('#stPayQrError'), '');
+  try {
+    adminPayQr = await resizeQrFile(file);
+    $('#stPayQrUrl').value = '';
+    renderAdminPayQr();
+  } catch (err) { showError($('#stPayQrError'), err.message); }
+});
+$('#stPayQrUrl').addEventListener('input', renderAdminPayQr);
+$('#stPayQrClear').addEventListener('click', () => {
+  adminPayQr = '';
+  $('#stPayQrUrl').value = '';
+  $('#stPayQrFile').value = '';
+  showError($('#stPayQrError'), '');
+  renderAdminPayQr();
 });
 
 $('#refreshAdminTx').addEventListener('click', loadAdminSettings);

@@ -271,10 +271,25 @@ try {
   await page.waitForSelector('#view-admin-settings:not(.hidden)');
   await sleep(500);
   check((await page.locator('#integrationsList').innerText()).includes('Residential proxy'), 'admin integrations rendered');
+  check((await page.locator('#integrationsList').innerText()).includes('Database'), 'admin integrations shows database backend');
   await page.fill('#stPayNote', 'Pay via UPI to demo@upi and submit UTR.');
+  // payment QR: upload an image → preview → clear → save a QR URL and see it on the user wallet page
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  await page.setInputFiles('#stPayQrFile', { name: 'qr.png', mimeType: 'image/png', buffer: png1x1 });
+  await waitFor(async () => (await page.locator('#stPayQrPreview').getAttribute('src') || '').startsWith('data:image'), 5000, 'qr preview');
+  check(true, 'admin QR upload previews');
+  await page.click('#stPayQrClear');
+  check(await page.locator('#stPayQrPreview').evaluate((el) => el.classList.contains('hidden')), 'admin QR remove hides preview');
+  const qrData = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#fff"/><rect x="8" y="8" width="48" height="48" fill="#000"/></svg>').toString('base64');
+  await page.fill('#stPayQrUrl', qrData);
+  check(await page.locator('#stPayQrPreview').isVisible(), 'admin QR preview shows for entered QR');
   await page.click('#settingsForm button[type=submit]');
   await sleep(700);
   check(await page.locator('#adminTxTable tbody tr').count() >= 3, 'admin transactions table populated');
+  await page.evaluate(() => { location.hash = '#wallet'; });
+  await page.waitForSelector('#view-wallet:not(.hidden)');
+  await waitFor(async () => !(await page.locator('#payQrBox').evaluate((el) => el.classList.contains('hidden'))), 5000, 'wallet QR box');
+  check((await page.locator('#payQrImg').getAttribute('src') || '').startsWith('data:image'), 'payment QR shown on user wallet page');
 
   // Expected noise: 401 from the initial anonymous /api/auth/me probe and a 404 from the deliberately bad gift code.
   const unexpected = errors.filter((e) => !/Failed to load resource: the server responded with a status of (401|404)/.test(e));

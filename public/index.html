@@ -331,6 +331,12 @@
           </div>
           <div class="card">
             <div class="card-head"><h3>Add funds</h3></div>
+            <div id="payQrBox" class="pay-qr hidden">
+              <figure class="pay-qr-figure">
+                <img id="payQrImg" alt="Payment QR code" loading="lazy">
+                <figcaption>Scan with any UPI app to pay</figcaption>
+              </figure>
+            </div>
             <div class="pay-note" id="payNote"></div>
             <form id="depositForm">
               <div class="field"><label for="depAmount">Amount (₹)</label><input id="depAmount" type="number" min="1" step="1" placeholder="e.g. 100" required></div>
@@ -512,6 +518,19 @@
               <div class="field"><label for="stRefBonus">Referral bonus (₹)</label><input id="stRefBonus" type="number" min="0" step="1"></div>
               <div class="field"><label for="stMinDep">Minimum deposit (₹)</label><input id="stMinDep" type="number" min="1" step="1"></div>
               <div class="field"><label for="stPayNote">Payment instructions (shown on Wallet page)</label><textarea id="stPayNote" rows="3" maxlength="400"></textarea></div>
+              <div class="field">
+                <label for="stPayQrFile">Payment QR code <span class="opt">(shown on the user Wallet page)</span></label>
+                <div class="qr-admin">
+                  <img id="stPayQrPreview" class="qr-admin-preview hidden" alt="Payment QR preview">
+                  <div class="qr-admin-controls">
+                    <input id="stPayQrFile" type="file" accept="image/*">
+                    <div class="hint">Upload a UPI QR image (auto-resized for speed), or paste a direct image URL.</div>
+                    <input id="stPayQrUrl" type="text" placeholder="https://…/qr.png (optional)">
+                    <button type="button" class="btn ghost sm" id="stPayQrClear">Remove QR</button>
+                  </div>
+                </div>
+                <div id="stPayQrError" class="form-error hidden"></div>
+              </div>
               <label class="check"><input id="stRegOpen" type="checkbox"> New user registrations open</label>
               <div id="stError" class="form-error hidden"></div>
               <button type="submit" class="btn primary" style="margin-top:16px">Save settings</button>

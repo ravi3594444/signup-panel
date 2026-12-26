@@ -22,7 +22,7 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 - **Auth** — register / login / logout, scrypt-hashed passwords, HttpOnly cookie sessions (30 days), change password, referral codes (`/?ref=CODE` prefills signup), optional welcome bonus.
 - **New Order** — pick an enabled service (grouped by category), enter the invite code, choose IP preference (**different IP per signup** or **same IP for all**), speed (**slow / medium / fast**), quantity 1–100 with quick buttons, live summary (unit price, total, wallet balance, ETA, proxy status). Orders are protected by an `idempotency_key`.
 - **Live Order screen** — status pill, progress bar, counters (total / done / success / failed / OTP required / pending / charged / refunded / success rate), results table (phone, password, invite, UID/nickname, IP, status, detail, screenshot link, duration, copy buttons), live log, cancel, **Download TXT**.
-- **Wallet** — balance, mini summary, deposit request form (UPI / bank / USDT + UTR reference; admin approves or rejects), deposit history, full transactions ledger.
+- **Wallet** — balance, mini summary, payment instructions + admin-uploaded **payment QR code**, deposit request form (UPI / bank / USDT + UTR reference; admin approves or rejects and credits the wallet), deposit history, full transactions ledger.
 - **Account** — profile, password change, referral stats + link, redeem gift codes.
 
 ### Admin side (role = `admin`)
@@ -32,7 +32,7 @@ Built with **Node 22 + Express 5 + Playwright (stealth Chromium) + pngjs + vanil
 - **Users** — search, credit/debit wallet (ledger entry), toggle role, disable/enable (cannot demote/disable yourself).
 - **Deposits** — approve (credits wallet, records ledger entry) or reject with reason.
 - **Gift Codes** — create codes (amount, max claims, custom or generated code), view claims, delete.
-- **Settings** — welcome bonus, referral bonus, minimum deposit, payment instructions shown on the Wallet page, registrations open/closed; integrations status; latest transactions.
+- **Settings** — welcome bonus, referral bonus, minimum deposit, payment instructions and **payment QR code** (upload an image or paste a URL) shown on the Wallet page, registrations open/closed; integrations status (proxy, database backend, 2Captcha); latest transactions.
 
 ### Billing & refunds
 - Placing an order debits `unit_price × quantity` from the wallet (`order_charge`).
@@ -94,7 +94,7 @@ The smoke test spawns its own server on port `7899` with a throwaway `DATA_DIR`.
    - `SCRAPEOPS_COUNTRY` / `DECODO_COUNTRY` (default `in`), `*_SESSION_MINUTES` (default `10`)
    - `TWOCAPTCHA_API_KEY` (optional)
    - `WORKER_CONCURRENCY` (default `2`), `MAX_QUANTITY` (default `100`)
-4. For persistence across rebuilds attach **Persistent Storage** to the Space (mounted at `/data`, which is `DATA_DIR` in the image). Without it the JSON store resets on every rebuild/restart.
+4. For persistence across rebuilds attach **Persistent Storage** to the Space (mounted at `/data`, which is `DATA_DIR` in the image) **or** configure a remote database: set `DATABASE_URL` (Supabase pooler or Neon connection string) or `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`. Admin → Settings → Integrations shows which database backend is connected. Without one of these the JSON store resets on every rebuild/restart.
 5. Rebuild/restart the Space and open `https://<user>-<space>.hf.space`.
 
 > Free CPU Spaces sleep when idle; orders only run while the Space is awake. Browser workers are heavier than the direct `13l` adapter — keep `WORKER_CONCURRENCY` low (2) on free hardware.
@@ -141,6 +141,9 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `DECODO_COUNTRY` | `in` | Sticky exit country (empty = any) |
 | `DECODO_SESSION_MINUTES` | `10` | Sticky session duration |
 | `TWOCAPTCHA_API_KEY` | — | Optional captcha fallback for the browser worker |
+| `DATABASE_URL` | — | Postgres URI (Supabase pooler or Neon), e.g. `postgresql://user:pass@host:5432/postgres?sslmode=require` — persists the whole panel DB in `panel_store` (table auto-created). Aliases: `SUPABASE_DB_URL`, `NEON_DATABASE_URL`, `POSTGRES_URL` |
+| `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | — | Alternative to `DATABASE_URL`: store the DB via Supabase REST (PostgREST). Create table `panel_store (id text primary key, data jsonb not null, updated_at timestamptz default now())` first |
+| `DB_TABLE` | `panel_store` | Table name for either remote backend |
 
 Decodo username format built by `lib/proxy.js`: `user-<user>-country-<cc>-session-<id>-sessionduration-<min>` (country/session parts omitted when unset).
 
@@ -160,6 +163,7 @@ lib/
   queue.js                 order queue, billing/refunds, recover on boot
   proxy.js                 residential proxy builder/summary (ScrapeOps / Decodo / free list)
   proxyPool.js             free datacenter proxy pool: fetch lists, health-check, rotate, refill
+  dbBackend.js             optional remote DB persistence (Supabase/Neon/Postgres via pg, or Supabase REST)
   human.js                 random phone/password/hex, sleep/rand helpers
   stealth.js               stealth Chromium context/init script
   captcha.js               puzzle solver (NCC gradient+luminance), simple slider, 2Captcha

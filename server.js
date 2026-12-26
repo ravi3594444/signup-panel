@@ -2,6 +2,7 @@ import path from 'node:path';
 import express from 'express';
 import { config, ROOT_DIR, proxyConfigured, proxyProvider } from './lib/config.js';
 import { db, loadDB, saveDB, flushDB, shotsDirPath, defaultSettings } from './lib/store.js';
+import { dbBackendInfo } from './lib/dbBackend.js';
 import { hashPassword, verifyPassword, newId, randomCode } from './lib/password.js';
 import {
   attachUser, requireAuth, requireAdmin, createSession, destroySession, publicUser,
@@ -19,7 +20,7 @@ import { closeBrowser } from './lib/browser.js';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(attachUser);
 
 /* ------------------------------------------------------------------ */
@@ -175,6 +176,7 @@ function publicSettings() {
     referral_bonus_paise: s.referral_bonus_paise || 0,
     min_deposit_paise: s.min_deposit_paise || 1000,
     pay_note: s.pay_note || '',
+    pay_qr: s.pay_qr || '',
   };
 }
 
@@ -314,7 +316,7 @@ api.get('/orders/:id/download', (req, res) => {
 api.get('/wallet', (req, res) => {
   const txs = db.transactions.filter((t) => t.user_id === req.user.id).slice(0, 100).map(publicTx);
   const deps = db.deposits.filter((d) => d.user_id === req.user.id).slice(0, 30).map(publicDeposit);
-  res.json({ balance_paise: req.user.balance_paise || 0, transactions: txs, deposits: deps, min_deposit_paise: db.settings.min_deposit_paise || 1000, pay_note: db.settings.pay_note || '' });
+  res.json({ balance_paise: req.user.balance_paise || 0, transactions: txs, deposits: deps, min_deposit_paise: db.settings.min_deposit_paise || 1000, pay_note: db.settings.pay_note || '', pay_qr: db.settings.pay_qr || '' });
 });
 
 function publicDeposit(d) {
@@ -632,7 +634,7 @@ admin.get('/transactions', (req, res) => {
 admin.get('/settings', (req, res) => {
   res.json({
     settings: publicSettings(),
-    integrations: { proxy: proxySummary(), two_captcha: Boolean(config.twoCaptchaKey), concurrency: config.concurrency, max_quantity: config.maxQuantity },
+    integrations: { proxy: proxySummary(), database: dbBackendInfo(), two_captcha: Boolean(config.twoCaptchaKey), concurrency: config.concurrency, max_quantity: config.maxQuantity },
   });
 });
 
@@ -695,6 +697,12 @@ admin.put('/settings', (req, res) => {
     s.min_deposit_paise = n;
   }
   if (body.pay_note !== undefined) s.pay_note = String(body.pay_note || '').trim().slice(0, 400);
+  if (body.pay_qr !== undefined) {
+    const raw = String(body.pay_qr || '').trim();
+    if (raw && !/^(https?:\/\/|data:image\/)/i.test(raw)) return res.status(400).json({ error: 'Payment QR must be an image URL (https://…) or an uploaded image.' });
+    if (raw.length > 1_500_000) return res.status(400).json({ error: 'Payment QR image is too large — use an image under ~1 MB.' });
+    s.pay_qr = raw;
+  }
   saveDB();
   res.json({ settings: publicSettings() });
 });
@@ -723,7 +731,7 @@ app.use((err, req, res, next) => {
 
 /* ------------------------------------------------------------------ */
 
-loadDB();
+await loadDB();
 recoverInterruptedOrders();
 
 const server = app.listen(config.port, '0.0.0.0', () => {
@@ -732,15 +740,15 @@ const server = app.listen(config.port, '0.0.0.0', () => {
   const pxDesc = px.configured
     ? (px.provider === 'list' ? `${px.label} (public proxy lists)` : `${px.label} (${px.host}:${px.port}) country=${px.country || 'any'}`)
     : 'NOT configured (direct connections)';
-  console.log(`[server] proxy: ${pxDesc} | 2captcha: ${config.twoCaptchaKey ? 'on' : 'off'} | concurrency: ${config.concurrency} | admin: ${config.adminUsername}`);
+  const dbi = dbBackendInfo();
+  console.log(`[server] proxy: ${pxDesc} | 2captcha: ${config.twoCaptchaKey ? 'on' : 'off'} | concurrency: ${config.concurrency} | admin: ${config.adminUsername} | db: ${dbi.configured ? dbi.backend + ' (' + dbi.table + ')' : 'local file'}`);
   if (config.proxyEnabled && proxyProvider() === 'list') startProxyPoolKeeper();
 });
 
 function shutdown(signal) {
   console.log(`[server] ${signal} received, shutting down`);
-  try { flushDB(); } catch {}
   server.close(() => {});
-  closeBrowser().finally(() => process.exit(0));
+  Promise.allSettled([flushDB(), closeBrowser()]).finally(() => process.exit(0));
   setTimeout(() => process.exit(0), 4000).unref();
 }
 process.on('SIGINT', () => shutdown('SIGINT'));
