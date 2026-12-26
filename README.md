@@ -129,7 +129,7 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `WORKER_CONCURRENCY` | `2` | Parallel workers (1–16); an admin-panel setting overrides it live |
 | `BROWSER_LIGHT_MODE` | `true` | Block heavy resources (non-captcha images, fonts, media) in browser workers to cut mobile data |
 | `BROWSER_FAST_MODE` | `true` | Shorter typing/click/settle delays in browser workers (~35–40% faster browser signups) |
-| `BROWSER_CACHE` | `true` | Cache browser-worker assets (JS/CSS/captcha images) on disk and replay them for later signups (any proxy IP) to cut proxy data. `BROWSER_CACHE_TTL_MINUTES` (720), `BROWSER_CACHE_MAX_MB` (80) |
+| `BROWSER_CACHE` | `true` | Cache browser-worker assets (JS/CSS/captcha images) on disk and replay them for later signups (any proxy IP) to cut proxy data. `BROWSER_CACHE_TTL_MINUTES` (720), `BROWSER_CACHE_MAX_MB` (400) |
 | `MAX_QUANTITY` | `100` | Max quantity per order (1–200) |
 | `HEADLESS` | `true` | Browser worker visibility |
 | `PROXY_ENABLED` | `true` | Set `false` to bypass proxies and connect directly without deleting credentials |

@@ -1,7 +1,12 @@
 import path from 'node:path';
 import express from 'express';
 import { config, ROOT_DIR, proxyConfigured, proxyProvider } from './lib/config.js';
-import { db, loadDB, saveDB, flushDB, shotsDirPath, defaultSettings } from './lib/store.js';
+import {
+  db, loadDB, saveDB, flushDB, shotsDirPath, defaultSettings,
+  getOrdersRevision, getUserById, getUserByLogin, addUserToDB,
+  getGameById, addGameToDB, removeGameFromDB, storeStats,
+} from './lib/store.js';
+import { compressionMiddleware } from './lib/httpPerf.js';
 import { dbBackendInfo } from './lib/dbBackend.js';
 import { cacheInfo } from './lib/browserCache.js';
 import { hashPassword, verifyPassword, newId, randomCode } from './lib/password.js';
@@ -21,7 +26,9 @@ import { closeBrowser } from './lib/browser.js';
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.set('etag', 'weak');
 app.use(express.json({ limit: '2mb' }));
+app.use(compressionMiddleware({ threshold: 1024 }));
 app.use(attachUser);
 
 /* ------------------------------------------------------------------ */
@@ -50,17 +57,33 @@ function normalizeUrl(raw, { allowRelative = false } = {}) {
   }
 }
 
-function gameCounts(gameId) {
-  let ordersCount = 0, success = 0, failed = 0;
+let cachedGameCountsRev = -1;
+let cachedGameCountsMap = new Map();
+
+function getAllGameCountsMap() {
+  const rev = getOrdersRevision();
+  if (rev === cachedGameCountsRev) return cachedGameCountsMap;
+  const map = new Map();
   for (const o of db.orders) {
-    if (o.game_id !== gameId) continue;
-    ordersCount++;
+    if (!o.game_id) continue;
+    let c = map.get(o.game_id);
+    if (!c) {
+      c = { orders: 0, success: 0, failed: 0 };
+      map.set(o.game_id, c);
+    }
+    c.orders++;
     for (const r of o.results || []) {
-      if (r.status === 'success') success++;
-      else failed++;
+      if (r.status === 'success') c.success++;
+      else c.failed++;
     }
   }
-  return { orders: ordersCount, success, failed };
+  cachedGameCountsRev = rev;
+  cachedGameCountsMap = map;
+  return map;
+}
+
+function gameCounts(gameId) {
+  return getAllGameCountsMap().get(gameId) || { orders: 0, success: 0, failed: 0 };
 }
 
 function adminGame(g) {
@@ -72,7 +95,16 @@ function adminGame(g) {
 /* ------------------------------------------------------------------ */
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, uptime_s: Math.round(process.uptime()), time: nowIso() });
+  const dbi = dbBackendInfo();
+  const st = storeStats();
+  res.json({
+    ok: true,
+    uptime_s: Math.round(process.uptime()),
+    time: nowIso(),
+    memory_rss_mb: Math.round((process.memoryUsage().rss / (1024 * 1024)) * 10) / 10,
+    db_backend: dbi.backend,
+    db_bytes: st.db_bytes,
+  });
 });
 
 app.get('/api/config', (req, res) => {
@@ -104,7 +136,7 @@ app.post('/api/auth/register', (req, res) => {
   if (!/^[a-z0-9_]{3,20}$/.test(username)) return res.status(400).json({ error: 'Username must be 3–20 characters: letters, numbers or underscore.' });
   if (password.length < 6 || password.length > 72) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
   if (email && !/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: 'Email is not valid.' });
-  if (db.users.some((u) => u.username === username)) return res.status(409).json({ error: 'That username is already taken.' });
+  if (getUserByLogin(username)) return res.status(409).json({ error: 'That username is already taken.' });
 
   let referrer = null;
   if (refCode) {
@@ -125,7 +157,7 @@ app.post('/api/auth/register', (req, res) => {
     disabled: false,
     created_at: nowIso(),
   };
-  db.users.push(user);
+  addUserToDB(user);
 
   if ((s.signup_bonus_paise || 0) > 0) {
     adjustBalance(user.id, s.signup_bonus_paise, 'signup_bonus', 'Welcome bonus');
@@ -143,7 +175,7 @@ app.post('/api/auth/login', (req, res) => {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!username || !password) return res.status(400).json({ error: 'Username and password are required.' });
-  const user = db.users.find((u) => u.username === username || (u.email && u.email.toLowerCase() === username));
+  const user = getUserByLogin(username);
   if (!user || !verifyPassword(password, user.password_hash)) return res.status(401).json({ error: 'Wrong username or password.' });
   if (user.disabled) return res.status(403).json({ error: 'This account has been disabled.' });
   createSession(res, user, req);
@@ -230,7 +262,8 @@ api.post('/orders', (req, res) => {
         if (existing) return res.status(200).json({ order: existing, idempotent: true });
       }
     }
-    const game = db.games.find((g) => g.id === gameId && g.enabled !== false);
+    const foundGame = getGameById(gameId);
+    const game = foundGame && foundGame.enabled !== false ? foundGame : null;
     if (!game) return res.status(400).json({ error: 'Selected service is not available.' });
     const qtyNum = Number(quantity);
     if (!Number.isFinite(qtyNum) || qtyNum < 1 || qtyNum > config.maxQuantity || Math.floor(qtyNum) !== qtyNum) {
@@ -277,6 +310,58 @@ api.get('/orders/:id', (req, res) => {
   const order = getOrder(req.params.id);
   if (!order || !canSeeOrder(req.user, order)) return res.status(404).json({ error: 'Order not found.' });
   res.json({ order });
+});
+
+api.get('/orders/:id/stream', (req, res) => {
+  const initial = getOrder(req.params.id);
+  if (!initial || !canSeeOrder(req.user, initial)) return res.status(404).json({ error: 'Order not found.' });
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  let closed = false;
+  let lastRev = '';
+  const revisionOf = (o) => `${o.status}|${o.summary?.done ?? 0}|${(o.results || []).length}|${(o.logs || []).length}|${o.refunded_paise || 0}`;
+  const isTerminal = (o) => ['completed', 'failed', 'cancelled'].includes(o.status);
+
+  function sendOrder(o) {
+    if (closed) return;
+    const rev = revisionOf(o);
+    if (rev === lastRev) return;
+    lastRev = rev;
+    res.write(`event: order\ndata: ${JSON.stringify({ order: o })}\n\n`);
+  }
+
+  let pollTimer = null;
+  let pingTimer = null;
+  function cleanup() {
+    if (closed) return;
+    closed = true;
+    if (pollTimer) clearInterval(pollTimer);
+    if (pingTimer) clearInterval(pingTimer);
+    pollTimer = null;
+    pingTimer = null;
+    try { res.end(); } catch {}
+  }
+
+  req.on('close', cleanup);
+  sendOrder(initial);
+  if (isTerminal(initial)) return cleanup();
+
+  pollTimer = setInterval(() => {
+    const o = getOrder(req.params.id);
+    if (!o || !canSeeOrder(req.user, o)) return cleanup();
+    sendOrder(o);
+    if (isTerminal(o)) cleanup();
+  }, 500);
+  pingTimer = setInterval(() => {
+    if (!closed) res.write(': ping\n\n');
+  }, 15000);
+  pollTimer.unref?.();
+  pingTimer.unref?.();
 });
 
 api.post('/orders/:id/cancel', (req, res) => {
@@ -507,13 +592,13 @@ admin.post('/games', (req, res) => {
   if (v.error) return res.status(400).json({ error: v.error });
   if (db.games.some((g) => g.url === v.data.url)) return res.status(409).json({ error: 'A service with that URL already exists.' });
   const game = { id: newId(5), builtIn: false, created_at: nowIso(), ...v.data };
-  db.games.push(game);
+  addGameToDB(game);
   saveDB();
   res.status(201).json({ game: adminGame(game) });
 });
 
 admin.put('/games/:id', (req, res) => {
-  const game = db.games.find((g) => g.id === req.params.id);
+  const game = getGameById(req.params.id);
   if (!game) return res.status(404).json({ error: 'Service not found.' });
   const v = validateGamePayload(req.body || {}, { partial: true });
   if (v.error) return res.status(400).json({ error: v.error });
@@ -524,32 +609,41 @@ admin.put('/games/:id', (req, res) => {
 });
 
 admin.delete('/games/:id', (req, res) => {
-  const idx = db.games.findIndex((g) => g.id === req.params.id);
-  if (idx < 0) return res.status(404).json({ error: 'Service not found.' });
-  if (db.games[idx].builtIn) return res.status(400).json({ error: 'Built-in services cannot be deleted — disable them instead.' });
-  db.games.splice(idx, 1);
+  const game = getGameById(req.params.id);
+  if (!game) return res.status(404).json({ error: 'Service not found.' });
+  if (game.builtIn) return res.status(400).json({ error: 'Built-in services cannot be deleted — disable them instead.' });
+  removeGameFromDB(game.id);
   saveDB();
   res.json({ ok: true });
 });
 
-function adminUser(u) {
-  const orders = db.orders.filter((o) => o.user_id === u.id);
+function adminUser(u, orderCount = 0) {
   return {
     id: u.id, username: u.username, email: u.email || '', role: u.role, balance_paise: u.balance_paise || 0,
     referral_code: u.referral_code || '', referral_earnings_paise: u.referral_earnings_paise || 0, referred_by: u.referred_by || null,
-    disabled: !!u.disabled, created_at: u.created_at, orders_count: orders.length,
+    disabled: !!u.disabled, created_at: u.created_at, orders_count: orderCount,
   };
+}
+
+function userOrderCountMap() {
+  const map = new Map();
+  for (const o of db.orders) {
+    if (!o.user_id) continue;
+    map.set(o.user_id, (map.get(o.user_id) || 0) + 1);
+  }
+  return map;
 }
 
 admin.get('/users', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   let users = [...db.users].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   if (q) users = users.filter((u) => u.username.includes(q) || (u.email || '').toLowerCase().includes(q));
-  res.json({ users: users.slice(0, 300).map(adminUser) });
+  const counts = userOrderCountMap();
+  res.json({ users: users.slice(0, 300).map((u) => adminUser(u, counts.get(u.id) || 0)) });
 });
 
 admin.post('/users/:id/credit', (req, res) => {
-  const user = db.users.find((u) => u.id === req.params.id);
+  const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found.' });
   const amount = parseAmount(req.body?.amount_paise, { min: -100_000_000, max: 100_000_000 });
   if (!amount) return res.status(400).json({ error: 'Enter a non-zero amount.' });
@@ -557,26 +651,26 @@ admin.post('/users/:id/credit', (req, res) => {
   const note = String(req.body?.note || '').trim().slice(0, 160) || (amount > 0 ? 'Admin credit' : 'Admin debit');
   const tx = adjustBalance(user.id, amount, amount > 0 ? 'admin_credit' : 'admin_debit', note);
   saveDB();
-  res.json({ user: adminUser(user), transaction: publicTx(tx) });
+  res.json({ user: adminUser(user, userOrderCountMap().get(user.id) || 0), transaction: publicTx(tx) });
 });
 
 admin.post('/users/:id/role', (req, res) => {
-  const user = db.users.find((u) => u.id === req.params.id);
+  const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found.' });
   if (user.id === req.user.id) return res.status(400).json({ error: 'You cannot change your own role.' });
   const role = req.body?.role === 'admin' ? 'admin' : 'user';
   user.role = role;
   saveDB();
-  res.json({ user: adminUser(user) });
+  res.json({ user: adminUser(user, userOrderCountMap().get(user.id) || 0) });
 });
 
 admin.post('/users/:id/toggle', (req, res) => {
-  const user = db.users.find((u) => u.id === req.params.id);
+  const user = getUserById(req.params.id);
   if (!user) return res.status(404).json({ error: 'User not found.' });
   if (user.id === req.user.id) return res.status(400).json({ error: 'You cannot disable your own account.' });
   user.disabled = !user.disabled;
   saveDB();
-  res.json({ user: adminUser(user) });
+  res.json({ user: adminUser(user, userOrderCountMap().get(user.id) || 0) });
 });
 
 admin.get('/deposits', (req, res) => {
@@ -639,7 +733,15 @@ admin.get('/transactions', (req, res) => {
 admin.get('/settings', (req, res) => {
   res.json({
     settings: publicSettings(),
-    integrations: { proxy: proxySummary(), database: dbBackendInfo(), two_captcha: Boolean(config.twoCaptchaKey), concurrency: config.concurrency, max_quantity: config.maxQuantity, cache: cacheInfo() },
+    integrations: {
+      proxy: proxySummary(),
+      database: dbBackendInfo(),
+      storage: storeStats(),
+      two_captcha: Boolean(config.twoCaptchaKey),
+      concurrency: config.concurrency,
+      max_quantity: config.maxQuantity,
+      cache: cacheInfo(),
+    },
   });
 });
 
@@ -735,9 +837,19 @@ app.use('/api/admin', admin);
 /* Static files, screenshots, demo target, SPA fallback                */
 /* ------------------------------------------------------------------ */
 
-app.use('/shots', express.static(shotsDirPath(), { fallthrough: false, maxAge: '1h' }));
+app.use('/shots', express.static(shotsDirPath(), { fallthrough: false, maxAge: '1h', etag: true }));
 registerDemoRoutes(app);
-app.use(express.static(path.join(ROOT_DIR, 'public'), { extensions: ['html'] }));
+app.use('/assets', express.static(path.join(ROOT_DIR, 'public/assets'), { maxAge: '7d', etag: true, lastModified: true }));
+app.use(express.static(path.join(ROOT_DIR, 'public'), {
+  extensions: ['html'],
+  maxAge: '1h',
+  etag: true,
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+  },
+}));
 
 app.use((req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });

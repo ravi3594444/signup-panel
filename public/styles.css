@@ -874,3 +874,17 @@ textarea { width: 100%; background: var(--bg-2); border: 1px solid var(--line-2)
 }
 .qr-admin-controls { flex: 1; min-width: 220px; display: flex; flex-direction: column; gap: 8px; }
 .qr-admin-controls input[type=file] { font-size: 13px; }
+
+/* ---- Rendering containment for off-screen rows & isolated modals ---- */
+#ordersList .order-row,
+#gamesTable tbody tr,
+#usersTable tbody tr,
+#txTable tbody tr,
+#adminTxTable tbody tr,
+#odResults tr {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 3.25rem;
+}
+.modal-card {
+  contain: layout style;
+}

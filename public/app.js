@@ -47,6 +47,9 @@ const state = {
   currentOrder: null,
   pollTimer: null,
   ordersPollTimer: null,
+  orderStream: null,
+  lastOrdersSig: '',
+  lastOrderDetailSig: '',
   idemKey: null,
   lastFinalStatus: null,
 };
@@ -257,6 +260,7 @@ function setActiveView(view) {
 }
 
 function stopPolling() {
+  if (state.orderStream) { state.orderStream.close(); state.orderStream = null; }
   if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
   if (state.ordersPollTimer) { clearInterval(state.ordersPollTimer); state.ordersPollTimer = null; }
 }
@@ -658,9 +662,11 @@ function renderOrdersView() {
   const tabs = $('#ordersScopeTabs');
   tabs.classList.toggle('hidden', !isAdmin);
   $$('#ordersScopeTabs button').forEach((b) => b.classList.toggle('active', b.dataset.scope === state.ordersScope));
+  state.lastOrdersSig = '';
   loadOrders();
   if (state.ordersPollTimer) clearInterval(state.ordersPollTimer);
   state.ordersPollTimer = setInterval(() => {
+    if (document.hidden) return;
     // "All Orders" reuses #view-orders with scope=all (there is no separate section).
     if (!$('#view-orders').classList.contains('hidden')) loadOrders();
   }, 3000);
@@ -689,12 +695,20 @@ function statusPill(status) {
 function renderOrdersList(orders) {
   const host = $('#ordersList');
   if (!orders.length) {
+    if (state.lastOrdersSig === 'empty') return;
+    state.lastOrdersSig = 'empty';
     host.innerHTML = '<div class="empty">No orders yet. Create one from the New Order page.</div>';
     return;
   }
+  const showUser = state.ordersScope === 'all';
+  const sig = `${showUser ? 'all' : 'mine'}|` + orders.map((o) => {
+    const s = o.summary || {};
+    return `${o.id}:${o.status}:${s.success ?? 0}:${s.failed ?? 0}:${s.otp_required ?? 0}:${o.refunded_paise || 0}`;
+  }).join(';');
+  if (sig === state.lastOrdersSig) return;
+  state.lastOrdersSig = sig;
   host.innerHTML = orders.map((o) => {
     const s = o.summary || {};
-    const showUser = state.ordersScope === 'all';
     return `
       <div class="order-row" data-order="${esc(o.id)}" style="cursor:pointer">
         <div style="min-width:0">
@@ -707,15 +721,53 @@ function renderOrdersList(orders) {
         <div class="order-actions-row"><span class="btn ghost sm">Open</span></div>
       </div>`;
   }).join('');
-  $$('#ordersList .order-row').forEach((row) => row.addEventListener('click', () => { location.hash = `#order/${row.dataset.order}`; }));
 }
+
+$('#ordersList').addEventListener('click', (e) => {
+  const row = e.target.closest('.order-row[data-order]');
+  if (row) location.hash = `#order/${row.dataset.order}`;
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !state.me) return;
+  if (!$('#view-orders').classList.contains('hidden')) loadOrders();
+  if (!$('#view-order').classList.contains('hidden') && state.currentOrderId && state.pollTimer) {
+    fetchOrderOnce(state.currentOrderId);
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* Order detail                                                        */
 /* ------------------------------------------------------------------ */
 
 function stopOrderPoll() {
+  if (state.orderStream) { state.orderStream.close(); state.orderStream = null; }
   if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+}
+
+function startOrderPollingFallback(id) {
+  if (state.pollTimer || state.currentOrderId !== id) return;
+  state.pollTimer = setInterval(() => {
+    if (document.hidden) return;
+    fetchOrderOnce(id);
+  }, 1500);
+}
+
+function applyOrderUpdate(o) {
+  if (!o || state.currentOrderId !== o.id) return;
+  state.currentOrder = o;
+  renderOrderDetail(o);
+  const active = ['queued', 'running'].includes(o.status);
+  if (!active) {
+    stopOrderPoll();
+    if (state.lastFinalStatus !== o.status) {
+      state.lastFinalStatus = o.status;
+      refreshMe();
+      if (o.status === 'completed') toast(`Order ${o.reference} completed — ${o.summary.success}/${o.summary.total} succeeded`, 'ok');
+      else if (o.status === 'failed') toast(`Order ${o.reference} finished with no successful signups — charged amount refunded`, 'err');
+      else if (o.status === 'cancelled') toast(`Order ${o.reference} cancelled`, '');
+    }
+  }
 }
 
 async function openOrder(id) {
@@ -723,6 +775,7 @@ async function openOrder(id) {
   state.currentOrderId = id;
   state.currentOrder = null;
   state.lastFinalStatus = null;
+  state.lastOrderDetailSig = '';
   $$('.view').forEach((v) => v.classList.add('hidden'));
   $('#view-order').classList.remove('hidden');
   setActiveView(state.ordersScope === 'all' ? 'admin-orders' : 'orders');
@@ -730,27 +783,36 @@ async function openOrder(id) {
   $('#viewSub').textContent = 'Live progress, results and logs';
   if (location.hash !== `#order/${id}`) history.replaceState(null, '', `#order/${id}`);
   await fetchOrderOnce(id);
-  state.pollTimer = setInterval(() => fetchOrderOnce(id), 1500);
+  if (state.currentOrderId !== id || !state.currentOrder) return;
+  if (!['queued', 'running'].includes(state.currentOrder.status)) return;
+  if (typeof EventSource !== 'undefined') {
+    const es = new EventSource(`/api/orders/${encodeURIComponent(id)}/stream`);
+    state.orderStream = es;
+    es.addEventListener('order', (ev) => {
+      if (state.orderStream !== es || state.currentOrderId !== id) return;
+      try {
+        const parsed = JSON.parse(ev.data);
+        if (parsed?.order) applyOrderUpdate(parsed.order);
+      } catch {}
+    });
+    es.onerror = () => {
+      if (state.orderStream !== es) return;
+      es.close();
+      state.orderStream = null;
+      if (state.currentOrderId === id && state.currentOrder && ['queued', 'running'].includes(state.currentOrder.status)) {
+        startOrderPollingFallback(id);
+      }
+    };
+  } else {
+    startOrderPollingFallback(id);
+  }
 }
 
 async function fetchOrderOnce(id) {
   if (state.currentOrderId !== id) return;
   try {
     const data = await api(`/api/orders/${id}`);
-    const o = data.order;
-    state.currentOrder = o;
-    renderOrderDetail(o);
-    const active = ['queued', 'running'].includes(o.status);
-    if (!active) {
-      stopOrderPoll();
-      if (state.lastFinalStatus !== o.status) {
-        state.lastFinalStatus = o.status;
-        refreshMe();
-        if (o.status === 'completed') toast(`Order ${o.reference} completed — ${o.summary.success}/${o.summary.total} succeeded`, 'ok');
-        else if (o.status === 'failed') toast(`Order ${o.reference} finished with no successful signups — charged amount refunded`, 'err');
-        else if (o.status === 'cancelled') toast(`Order ${o.reference} cancelled`, '');
-      }
-    }
+    applyOrderUpdate(data.order);
   } catch (err) {
     stopOrderPoll();
     toast(err.message, 'err');
@@ -760,6 +822,9 @@ async function fetchOrderOnce(id) {
 
 function renderOrderDetail(o) {
   const s = o.summary || {};
+  const sig = `${o.id}|${o.status}|${s.done ?? 0}|${s.success ?? 0}|${s.failed ?? 0}|${s.otp_required ?? 0}|${o.refunded_paise || 0}|${(o.results || []).length}|${(o.logs || []).length}`;
+  if (sig === state.lastOrderDetailSig) return;
+  state.lastOrderDetailSig = sig;
   $('#odTitle').textContent = `${o.target_name} · ${o.reference}`;
   $('#odMeta').textContent = `Placed ${fmtDate(o.created_at)} by ${o.username || '—'} · ${o.quantity} pcs · ${o.ip_mode === 'same' ? 'Same IP' : 'Different IP'} · ${titleCase(o.speed)} · invite ${o.invite_code || '—'} · adapter ${o.adapter || 'browser'}`;
   const st = $('#odStatus');
@@ -1122,16 +1187,28 @@ function renderAdminGames() {
       <td>${g.stats && (g.stats.success + g.stats.failed) > 0 ? Math.round((g.stats.success / (g.stats.success + g.stats.failed)) * 100) + '%' : '—'}</td>
       <td><div class="flex gap8"><button class="btn ghost sm" data-game-edit="${esc(g.id)}">Edit</button><button class="btn ghost sm" data-game-toggle="${esc(g.id)}">${g.enabled !== false ? 'Disable' : 'Enable'}</button>${g.builtIn ? '' : `<button class="btn danger sm" data-game-del="${esc(g.id)}">Delete</button>`}</div></td>
     </tr>`).join('')}</tbody>`;
-  $$('#gamesTable [data-game-edit]').forEach((b) => b.addEventListener('click', () => openGameForm(adminGames.find((g) => g.id === b.dataset.gameEdit))));
-  $$('#gamesTable [data-game-toggle]').forEach((b) => b.addEventListener('click', async () => {
-    const g = adminGames.find((x) => x.id === b.dataset.gameToggle);
-    try { await api(`/api/admin/games/${g.id}`, { method: 'PUT', body: { enabled: !(g.enabled !== false) } }); loadAdminGames(); } catch (err) { toast(err.message, 'err'); }
-  }));
-  $$('#gamesTable [data-game-del]').forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Delete this service?')) return;
-    try { await api(`/api/admin/games/${b.dataset.gameDel}`, { method: 'DELETE' }); toast('Service deleted', 'ok'); loadAdminGames(); } catch (err) { toast(err.message, 'err'); }
-  }));
 }
+
+$('#gamesTable').addEventListener('click', async (e) => {
+  const editBtn = e.target.closest('[data-game-edit]');
+  if (editBtn) {
+    const g = adminGames.find((x) => x.id === editBtn.dataset.gameEdit);
+    if (g) openGameForm(g);
+    return;
+  }
+  const toggleBtn = e.target.closest('[data-game-toggle]');
+  if (toggleBtn) {
+    const g = adminGames.find((x) => x.id === toggleBtn.dataset.gameToggle);
+    if (!g) return;
+    try { await api(`/api/admin/games/${g.id}`, { method: 'PUT', body: { enabled: !(g.enabled !== false) } }); loadAdminGames(); } catch (err) { toast(err.message, 'err'); }
+    return;
+  }
+  const delBtn = e.target.closest('[data-game-del]');
+  if (delBtn) {
+    if (!confirm('Delete this service?')) return;
+    try { await api(`/api/admin/games/${delBtn.dataset.gameDel}`, { method: 'DELETE' }); toast('Service deleted', 'ok'); loadAdminGames(); } catch (err) { toast(err.message, 'err'); }
+  }
+});
 
 function openGameForm(game) {
   const form = $('#gameForm');
@@ -1192,12 +1269,14 @@ $('#gameForm').addEventListener('submit', async (e) => {
 /* ------------------------------------------------------------------ */
 
 let userSearchTimer = null;
+let adminUsersCache = [];
 
 async function loadAdminUsers() {
   try {
     const q = $('#userSearch').value.trim();
     const data = await api(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`);
-    renderAdminUsers(data.users || []);
+    adminUsersCache = data.users || [];
+    renderAdminUsers(adminUsersCache);
   } catch (err) {
     if (err.status !== 401) toast(err.message, 'err');
   }
@@ -1225,9 +1304,14 @@ function renderAdminUsers(users) {
         <button class="btn ghost sm" data-user-toggle="${esc(u.id)}">${u.disabled ? 'Enable' : 'Disable'}</button>
       </div></td>
     </tr>`).join('')}</tbody>`;
-  const find = (id) => users.find((x) => x.id === id);
-  $$('#usersTable [data-user-credit]').forEach((b) => b.addEventListener('click', () => {
-    const u = find(b.dataset.userCredit);
+}
+
+$('#usersTable').addEventListener('click', async (e) => {
+  const find = (id) => adminUsersCache.find((x) => x.id === id);
+  const creditBtn = e.target.closest('[data-user-credit]');
+  if (creditBtn) {
+    const u = find(creditBtn.dataset.userCredit);
+    if (!u) return;
     openModal({
       title: `Adjust balance — ${u.username}`,
       body: `<p class="sub" style="margin-bottom:12px">Current balance: <b>${money(u.balance_paise)}</b>. Use a positive amount to credit, negative to debit.</p>
@@ -1242,16 +1326,22 @@ function renderAdminUsers(users) {
         loadAdminUsers();
       },
     });
-  }));
-  $$('#usersTable [data-user-role]').forEach((b) => b.addEventListener('click', async () => {
-    const u = find(b.dataset.userRole);
+    return;
+  }
+  const roleBtn = e.target.closest('[data-user-role]');
+  if (roleBtn) {
+    const u = find(roleBtn.dataset.userRole);
+    if (!u) return;
     try { await api(`/api/admin/users/${u.id}/role`, { method: 'POST', body: { role: u.role === 'admin' ? 'user' : 'admin' } }); loadAdminUsers(); } catch (err) { toast(err.message, 'err'); }
-  }));
-  $$('#usersTable [data-user-toggle]').forEach((b) => b.addEventListener('click', async () => {
-    const u = find(b.dataset.userToggle);
+    return;
+  }
+  const toggleBtn = e.target.closest('[data-user-toggle]');
+  if (toggleBtn) {
+    const u = find(toggleBtn.dataset.userToggle);
+    if (!u) return;
     try { await api(`/api/admin/users/${u.id}/toggle`, { method: 'POST', body: {} }); loadAdminUsers(); } catch (err) { toast(err.message, 'err'); }
-  }));
-}
+  }
+});
 
 /* ------------------------------------------------------------------ */
 /* Admin — deposits                                                   */
@@ -1261,12 +1351,17 @@ async function loadAdminDeposits() {
   try {
     const data = await api('/api/admin/deposits');
     renderDeposits(data.deposits || [], '#adminDepTable', '#adminDepEmpty', true);
-    $$('#adminDepTable [data-dep-approve]').forEach((b) => b.addEventListener('click', () => reviewDeposit(b.dataset.depApprove, 'approve')));
-    $$('#adminDepTable [data-dep-reject]').forEach((b) => b.addEventListener('click', () => reviewDeposit(b.dataset.depReject, 'reject')));
   } catch (err) {
     if (err.status !== 401) toast(err.message, 'err');
   }
 }
+
+$('#adminDepTable').addEventListener('click', (e) => {
+  const approveBtn = e.target.closest('[data-dep-approve]');
+  if (approveBtn) return reviewDeposit(approveBtn.dataset.depApprove, 'approve');
+  const rejectBtn = e.target.closest('[data-dep-reject]');
+  if (rejectBtn) return reviewDeposit(rejectBtn.dataset.depReject, 'reject');
+});
 
 function reviewDeposit(id, action) {
   if (action === 'approve') {
@@ -1315,11 +1410,14 @@ function renderAdminGifts(list) {
       <td class="mono">${fmtDate(g.created_at)}</td>
       <td><button class="btn danger sm" data-gift-del="${esc(g.id)}">Delete</button></td>
     </tr>`).join('')}</tbody>`;
-  $$('#giftTable [data-gift-del]').forEach((b) => b.addEventListener('click', async () => {
-    if (!confirm('Delete this gift code?')) return;
-    try { await api(`/api/admin/gift-codes/${b.dataset.giftDel}`, { method: 'DELETE' }); toast('Gift code deleted', 'ok'); loadAdminGifts(); } catch (err) { toast(err.message, 'err'); }
-  }));
 }
+
+$('#giftTable').addEventListener('click', async (e) => {
+  const delBtn = e.target.closest('[data-gift-del]');
+  if (!delBtn) return;
+  if (!confirm('Delete this gift code?')) return;
+  try { await api(`/api/admin/gift-codes/${delBtn.dataset.giftDel}`, { method: 'DELETE' }); toast('Gift code deleted', 'ok'); loadAdminGifts(); } catch (err) { toast(err.message, 'err'); }
+});
 
 $('#giftCreateForm').addEventListener('submit', async (e) => {
   e.preventDefault();
