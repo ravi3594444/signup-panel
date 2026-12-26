@@ -1,7 +1,10 @@
 node_modules
 npm-debug.log
 data
+data/
 .env
+.vercel
+*.log
 *.md
 test
 *-out.txt
