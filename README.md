@@ -141,7 +141,7 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `DECODO_COUNTRY` | `in` | Sticky exit country (empty = any) |
 | `DECODO_SESSION_MINUTES` | `10` | Sticky session duration |
 | `TWOCAPTCHA_API_KEY` | — | Optional captcha fallback for the browser worker |
-| `DATABASE_URL` | — | Postgres URI (Supabase pooler or Neon), e.g. `postgresql://user:pass@host:5432/postgres?sslmode=require` — persists the whole panel DB in `panel_store` (table auto-created). Aliases: `SUPABASE_DB_URL`, `NEON_DATABASE_URL`, `POSTGRES_URL` |
+| `DATABASE_URL` | — | Postgres URI (Supabase pooler or Neon), e.g. `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres?sslmode=require` — persists the whole panel DB in `panel_store` (table auto-created). Supabase's direct `db.<ref>.supabase.co` host is IPv6-only, so from Docker/HF use the **Connection pooling** URI. Aliases: `SUPABASE_DB_URL`, `NEON_DATABASE_URL`, `POSTGRES_URL` |
 | `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` | — | Alternative to `DATABASE_URL`: store the DB via Supabase REST (PostgREST). Create table `panel_store (id text primary key, data jsonb not null, updated_at timestamptz default now())` first |
 | `DB_TABLE` | `panel_store` | Table name for either remote backend |
 
