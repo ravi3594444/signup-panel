@@ -3,6 +3,7 @@ import express from 'express';
 import { config, ROOT_DIR, proxyConfigured, proxyProvider } from './lib/config.js';
 import { db, loadDB, saveDB, flushDB, shotsDirPath, defaultSettings } from './lib/store.js';
 import { dbBackendInfo } from './lib/dbBackend.js';
+import { cacheInfo } from './lib/browserCache.js';
 import { hashPassword, verifyPassword, newId, randomCode } from './lib/password.js';
 import {
   attachUser, requireAuth, requireAdmin, createSession, destroySession, publicUser,
@@ -180,6 +181,7 @@ function publicSettings() {
     worker_concurrency: s.worker_concurrency || 0,
     browser_light: s.browser_light !== false,
     browser_fast: s.browser_fast !== false,
+    browser_cache: s.browser_cache !== false,
   };
 }
 
@@ -637,7 +639,7 @@ admin.get('/transactions', (req, res) => {
 admin.get('/settings', (req, res) => {
   res.json({
     settings: publicSettings(),
-    integrations: { proxy: proxySummary(), database: dbBackendInfo(), two_captcha: Boolean(config.twoCaptchaKey), concurrency: config.concurrency, max_quantity: config.maxQuantity },
+    integrations: { proxy: proxySummary(), database: dbBackendInfo(), two_captcha: Boolean(config.twoCaptchaKey), concurrency: config.concurrency, max_quantity: config.maxQuantity, cache: cacheInfo() },
   });
 });
 
@@ -719,6 +721,10 @@ admin.put('/settings', (req, res) => {
     s.browser_fast = Boolean(body.browser_fast);
     config.browserFast = s.browser_fast;
   }
+  if (body.browser_cache !== undefined) {
+    s.browser_cache = Boolean(body.browser_cache);
+    config.browserCache = s.browser_cache;
+  }
   saveDB();
   res.json({ settings: publicSettings() });
 });
@@ -751,6 +757,7 @@ await loadDB();
 if (Number(db.settings.worker_concurrency) >= 1) setConcurrency(db.settings.worker_concurrency);
 if (db.settings.browser_light === false) config.browserLight = false;
 if (db.settings.browser_fast === false) config.browserFast = false;
+if (db.settings.browser_cache === false) config.browserCache = false;
 recoverInterruptedOrders();
 
 const server = app.listen(config.port, '0.0.0.0', () => {

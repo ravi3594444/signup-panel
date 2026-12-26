@@ -1364,6 +1364,7 @@ async function loadAdminSettings() {
     $('#stWorkers').value = String(i.concurrency || s.worker_concurrency || 2);
     $('#stBrowserLight').checked = s.browser_light !== false;
     $('#stBrowserFast').checked = s.browser_fast !== false;
+    $('#stBrowserCache').checked = s.browser_cache !== false;
     const dbInfo = i.database || {};
     const dbText = dbInfo.configured
       ? `${titleCase(dbInfo.backend)} (${esc(dbInfo.table || 'panel_store')}) · connected`
@@ -1382,7 +1383,8 @@ async function loadAdminSettings() {
       <div><span>Database</span><b style="color:${dbInfo.configured ? 'var(--green)' : 'var(--amber)'}">${dbText}</b></div>
       <div><span>2Captcha fallback</span><b style="color:${i.two_captcha ? 'var(--green)' : 'var(--muted)'}">${i.two_captcha ? 'Configured' : 'Not configured'}</b></div>
       <div><span>Worker concurrency</span><b>${esc(i.concurrency)}</b></div>
-      <div><span>Max quantity / order</span><b>${esc(i.max_quantity)}</b></div>`;
+      <div><span>Max quantity / order</span><b>${esc(i.max_quantity)}</b></div>
+      <div><span>Browser asset cache</span><b style="color:${i.cache && i.cache.enabled ? 'var(--green)' : 'var(--muted)'}">${i.cache && i.cache.enabled ? `${esc(i.cache.entries)} file(s) · ${esc(i.cache.disk_mb)} MB cached (max ${esc(i.cache.max_mb)} MB)` : 'Off'}</b></div>`;
     renderTransactions(txs.transactions || [], '#adminTxTable', null);
   } catch (err) {
     if (err.status !== 401) toast(err.message, 'err');
@@ -1405,6 +1407,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
         worker_concurrency: Math.round(Number($('#stWorkers').value) || 0) || undefined,
         browser_light: $('#stBrowserLight').checked,
         browser_fast: $('#stBrowserFast').checked,
+        browser_cache: $('#stBrowserCache').checked,
       },
     });
     state.config = await api('/api/config');
