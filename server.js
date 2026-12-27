@@ -868,6 +868,11 @@ admin.put('/settings', (req, res) => {
       if (!validProviders.includes(pv)) return res.status(400).json({ error: 'Proxy provider must be auto, proxyma, scrapeops, decodo, hybrid, list or none.' });
       next.provider = pv;
     }
+    if (ps.proxyma_country !== undefined) {
+      const cc = String(ps.proxyma_country || '').trim().toUpperCase();
+      if (cc && cc !== 'ANY' && !/^[A-Z]{2}$/.test(cc)) return res.status(400).json({ error: 'Proxyma country must be a 2-letter code (e.g. IN) or ANY.' });
+      if (cc) next.proxyma_country = cc;
+    }
     for (const k of ['proxyma_api_key', 'scrapeops_api_key', 'decodo_username', 'decodo_password']) {
       if (ps[k] !== undefined) {
         const v = String(ps[k] || '').trim();

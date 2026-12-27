@@ -1510,6 +1510,7 @@ async function loadAdminSettings() {
       $('#stDecodoUser').value = '';
       $('#stDecodoPass').value = '';
       $('#stProxymaKeyState').textContent = pc.proxyma_key_set ? `(saved ${pc.proxyma_api_key} — leave blank to keep)` : '(not set)';
+      if ($('#stProxymaCountry')) $('#stProxymaCountry').value = (pc.proxyma_country && pc.proxyma_country !== 'ANY') ? 'IN' : 'ANY';
       $('#stScrapeopsKeyState').textContent = pc.scrapeops_key_set ? `(saved ${pc.scrapeops_api_key} — leave blank to keep)` : '(not set)';
       $('#stDecodoState').textContent = pc.decodo_key_set ? `(saved ${pc.decodo_username} — leave blank to keep)` : '(not set)';
     }
@@ -1558,6 +1559,7 @@ $('#settingsForm').addEventListener('submit', async (e) => {
         browser_cache: $('#stBrowserCache').checked,
         proxy_settings: $('#stProxyProvider') ? {
           provider: $('#stProxyProvider').value,
+          ...($('#stProxymaCountry') ? { proxyma_country: $('#stProxymaCountry').value } : {}),
           ...(($('#stProxymaKey').value || '').trim() ? { proxyma_api_key: $('#stProxymaKey').value.trim() } : {}),
           ...(($('#stScrapeopsKey').value || '').trim() ? { scrapeops_api_key: $('#stScrapeopsKey').value.trim() } : {}),
           ...(($('#stDecodoUser').value || '').trim() ? { decodo_username: $('#stDecodoUser').value.trim() } : {}),

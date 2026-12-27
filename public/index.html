@@ -552,6 +552,13 @@
                 </select>
               </div>
               <div class="field"><label for="stProxymaKey">Proxyma API key <span class="opt" id="stProxymaKeyState">(not set)</span></label><input id="stProxymaKey" type="password" autocomplete="off" placeholder="Paste Proxyma API key — leave blank to keep saved key"></div>
+              <div class="field">
+                <label for="stProxymaCountry">Proxyma exit country <span class="opt">(India-only exits work best for these Indian sites; worldwide exits often get Cloudflare 403)</span></label>
+                <select id="stProxymaCountry">
+                  <option value="IN">India (IN) — recommended</option>
+                  <option value="ANY">Worldwide (any country)</option>
+                </select>
+              </div>
               <div class="field"><label for="stScrapeopsKey">ScrapeOps API key <span class="opt" id="stScrapeopsKeyState">(not set)</span></label><input id="stScrapeopsKey" type="password" autocomplete="off" placeholder="Paste ScrapeOps key — leave blank to keep saved key"></div>
               <div class="field"><label for="stDecodoUser">Decodo username <span class="opt" id="stDecodoState">(not set)</span></label><input id="stDecodoUser" type="text" autocomplete="off" placeholder="Decodo username — leave blank to keep"></div>
               <div class="field"><label for="stDecodoPass">Decodo password</label><input id="stDecodoPass" type="password" autocomplete="off" placeholder="Decodo password — leave blank to keep"></div>
