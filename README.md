@@ -154,6 +154,19 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 
 Decodo username format built by `lib/proxy.js`: `user-<user>-country-<cc>-session-<id>-sessionduration-<min>` (country/session parts omitted when unset).
 
+### Browser worker tuning (per-site form handling)
+
+The generic stealth-browser worker covers every site without a direct API adapter and handles the common Indian gaming/lottery SPA kits (uni-app, Vant, NutUI, uView/ui-input shells):
+
+- **Entry discovery:** finds `Register`/`Sign up`/`Join` leaves, `Login Register` composites, and mobile bottom-nav `Account`/`Profile` tabs; then clicks login-modal `Register` tabs or `Phone signup` guide buttons when the form is behind them.
+- **Form filling:** stable field handles (`data-sp-field`) so re-rendered/reordered inputs are still filled; label detection for custom UI kits (e.g. placeholders like "Optional" whose real label is "Invite Code"); fake-password `type=text` fields; OTP/SMS-code fields left empty → `otp_required`.
+- **Agreements:** ticks native and custom terms checkboxes (uni-label, Vant, NutUI, ui-checkbox) and verifies the box really became checked; unrelated options (e.g. "Set as account") are left alone.
+- **Outcome detection:** ignores static helper tips that were already on the form before submit (compared against a pre-submit snapshot), recognises success modals ("Congratulations on successful registration", newer encrypted APIs), maps opaque hex API message keys to `Site rejected registration (code N)`, and classifies OTP prompts as `otp_required`.
+- **Bad exit IPs:** Cloudflare "Sorry, you have been blocked" / JS challenge pages and site/API network errors (`Network error, please refresh`, `Verification failed, please try again`, `currency is unavailable`, `ERR_HTTP_RESPONSE_CODE_FAILURE`) are treated as proxy failures: Proxyma retries up to 3 fresh exit IPs, then falls back to direct.
+- **Network usage:** each browser signup logs `network: ~N KB in M response(s)`; light mode drops non-captcha images/fonts/media, and the asset cache (400 MB disk, 64 MB RAM) replays JS/CSS/captcha images locally so repeat signups only transfer the HTML + API calls.
+
+Found invite codes (promo codes from each site's own share links): 13L family `123456`, 6 CLUB `21777696585`, DMFIRST `64127139661`, LOTTERY 7 `42585834087`, DMWIN `112413457515`, DAMAN GAME `7461510735802`, TASHAN WIN `34814100056`, YAARWIN `38413423602`, YAAY WIN `32284100034`. Other sites need an invite code valid on that site's currency/database (a wrong code returns `Invitor Not Existed` or `Site rejected registration (code 1126)` → automatic refund).
+
 ---
 
 ## Project layout
