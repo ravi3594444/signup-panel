@@ -285,6 +285,32 @@ try {
   check(await page.locator('#stPayQrPreview').isVisible(), 'admin QR preview shows for entered QR');
   await page.click('#settingsForm button[type=submit]');
   await sleep(700);
+  // proxy provider + keys are admin-configurable (persisted in DB, masked in API/UI)
+  check(await page.locator('#stProxyProvider').count() === 1, 'admin proxy provider selector rendered');
+  await page.selectOption('#stProxyProvider', 'proxyma');
+  await page.fill('#stProxymaKey', 'testproxymakey0123456789abcdefyz');
+  await page.click('#settingsForm button[type=submit]');
+  await sleep(700);
+  check(/saved test••••yz/.test(await page.locator('#stProxymaKeyState').innerText()), 'proxyma key saved + masked in admin UI', await page.locator('#stProxymaKeyState').innerText());
+  check((await page.locator('#stProxymaKey').inputValue()) === '', 'raw proxyma key input cleared after save');
+  let pxText = await page.evaluate(async () => (await fetch('/api/admin/settings')).text());
+  check(!pxText.includes('testproxymakey0123456789abcdefyz'), 'raw proxyma key never returned by admin API');
+  let pxInfo = JSON.parse(pxText);
+  check(pxInfo.proxy_config.provider === 'proxyma' && pxInfo.proxy_config.effective === 'proxyma' && pxInfo.proxy_config.proxyma_key_set === true, 'proxy provider saved and effective', JSON.stringify(pxInfo.proxy_config));
+  await page.selectOption('#stProxyProvider', 'list');
+  await page.click('#settingsForm button[type=submit]');
+  await sleep(700);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#app:not(.hidden)');
+  await page.evaluate(() => { location.hash = '#admin-settings'; });
+  await page.waitForSelector('#view-admin-settings:not(.hidden)');
+  await waitFor(async () => (await page.locator('#stProxyProvider').inputValue()) === 'list', 5000, 'proxy provider persisted');
+  await sleep(300);
+  check(true, 'proxy provider persisted after reload');
+  check(/saved test••••yz/.test(await page.locator('#stProxymaKeyState').innerText()), 'saved proxyma key retained when left blank');
+  // simulated signing out is not needed: the page was reloaded cleanly but tests continue with the same session
+  await page.click('#settingsForm button[type=submit]');
+  await sleep(700);
   check(await page.locator('#adminTxTable tbody tr').count() >= 3, 'admin transactions table populated');
   await page.evaluate(() => { location.hash = '#wallet'; });
   await page.waitForSelector('#view-wallet:not(.hidden)');

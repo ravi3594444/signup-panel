@@ -1502,6 +1502,17 @@ async function loadAdminSettings() {
     $('#stBrowserLight').checked = s.browser_light !== false;
     $('#stBrowserFast').checked = s.browser_fast !== false;
     $('#stBrowserCache').checked = s.browser_cache !== false;
+    const pc = data.proxy_config || {};
+    if ($('#stProxyProvider')) {
+      $('#stProxyProvider').value = pc.provider || 'auto';
+      $('#stProxymaKey').value = '';
+      $('#stScrapeopsKey').value = '';
+      $('#stDecodoUser').value = '';
+      $('#stDecodoPass').value = '';
+      $('#stProxymaKeyState').textContent = pc.proxyma_key_set ? `(saved ${pc.proxyma_api_key} — leave blank to keep)` : '(not set)';
+      $('#stScrapeopsKeyState').textContent = pc.scrapeops_key_set ? `(saved ${pc.scrapeops_api_key} — leave blank to keep)` : '(not set)';
+      $('#stDecodoState').textContent = pc.decodo_key_set ? `(saved ${pc.decodo_username} — leave blank to keep)` : '(not set)';
+    }
     const dbInfo = i.database || {};
     const dbText = dbInfo.configured
       ? `${titleCase(dbInfo.backend)} (${esc(dbInfo.table || 'panel_store')}) · connected`
@@ -1545,6 +1556,13 @@ $('#settingsForm').addEventListener('submit', async (e) => {
         browser_light: $('#stBrowserLight').checked,
         browser_fast: $('#stBrowserFast').checked,
         browser_cache: $('#stBrowserCache').checked,
+        proxy_settings: $('#stProxyProvider') ? {
+          provider: $('#stProxyProvider').value,
+          ...(($('#stProxymaKey').value || '').trim() ? { proxyma_api_key: $('#stProxymaKey').value.trim() } : {}),
+          ...(($('#stScrapeopsKey').value || '').trim() ? { scrapeops_api_key: $('#stScrapeopsKey').value.trim() } : {}),
+          ...(($('#stDecodoUser').value || '').trim() ? { decodo_username: $('#stDecodoUser').value.trim() } : {}),
+          ...(($('#stDecodoPass').value || '').trim() ? { decodo_password: $('#stDecodoPass').value.trim() } : {}),
+        } : undefined,
       },
     });
     state.config = await api('/api/config');

@@ -19,7 +19,7 @@ import {
   attachUser, requireAuth, requireAdmin, createSession, destroySession, publicUser,
 } from './lib/auth.js';
 import { adjustBalance, publicTx } from './lib/wallet.js';
-import { acquireProxy, reportProxyResult, newSessionId, proxySummary } from './lib/proxy.js';
+import { acquireProxy, reportProxyResult, newSessionId, proxySummary, applyProxySettings, proxySettingsForAdmin } from './lib/proxy.js';
 import { startProxyPoolKeeper } from './lib/proxyPool.js';
 import { request as pwRequest } from 'playwright';
 import {
@@ -773,6 +773,7 @@ admin.get('/settings', (req, res) => {
       max_quantity: config.maxQuantity,
       cache: cacheInfo(),
     },
+    proxy_config: proxySettingsForAdmin(),
   });
 });
 
@@ -783,7 +784,7 @@ admin.post('/proxy/test', async (req, res) => {
   }
   const started = Date.now();
   // Free datacenter proxies are flaky: try up to 3 different IPs before giving up.
-  const attempts = (px.provider === 'list' || px.provider === 'hybrid') ? 3 : 1;
+  const attempts = (px.provider === 'list' || px.provider === 'hybrid' || px.provider === 'proxyma') ? 3 : 1;
   let last = null;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const session = newSessionId();
@@ -792,7 +793,7 @@ admin.post('/proxy/test', async (req, res) => {
     try {
       proxy = await acquireProxy(session);
       if (!proxy) {
-        last = { ok: false, configured: true, proxy: px, error: px.provider === 'list' ? 'No alive free proxy found in the pool right now' : 'Proxy credentials incomplete', attempt, duration_ms: Date.now() - started };
+        last = { ok: false, configured: true, proxy: px, error: px.provider === 'list' ? 'No alive free proxy found in the pool right now' : px.provider === 'proxyma' ? 'Proxyma credentials could not be fetched — check the API key' : 'Proxy credentials incomplete', attempt, duration_ms: Date.now() - started };
         if (px.provider === 'list' || px.provider === 'hybrid') { await new Promise((r) => setTimeout(r, 600)); if (attempt < attempts) continue; }
         return res.json(last);
       }
@@ -858,8 +859,27 @@ admin.put('/settings', (req, res) => {
     s.browser_cache = Boolean(body.browser_cache);
     config.browserCache = s.browser_cache;
   }
+  if (body.proxy_settings && typeof body.proxy_settings === 'object') {
+    const ps = body.proxy_settings;
+    const validProviders = ['auto', 'decodo', 'proxyma', 'scrapeops', 'hybrid', 'list', 'none'];
+    const next = { ...(s.proxy_settings || {}) };
+    if (ps.provider !== undefined) {
+      const pv = String(ps.provider || '').trim().toLowerCase();
+      if (!validProviders.includes(pv)) return res.status(400).json({ error: 'Proxy provider must be auto, proxyma, scrapeops, decodo, hybrid, list or none.' });
+      next.provider = pv;
+    }
+    for (const k of ['proxyma_api_key', 'scrapeops_api_key', 'decodo_username', 'decodo_password']) {
+      if (ps[k] !== undefined) {
+        const v = String(ps[k] || '').trim();
+        if (v.length > 200) return res.status(400).json({ error: 'Proxy credential value is too long.' });
+        if (v) next[k] = v; // blank keeps the saved value
+      }
+    }
+    s.proxy_settings = next;
+    applyProxySettings(next);
+  }
   saveDB();
-  res.json({ settings: publicSettings() });
+  res.json({ settings: publicSettings(), proxy_config: proxySettingsForAdmin() });
 });
 
 app.use('/api/admin', admin);
@@ -897,6 +917,8 @@ app.use((err, req, res, next) => {
 /* ------------------------------------------------------------------ */
 
 await loadDB();
+// Proxy provider + credentials saved from Admin → Settings override the env.
+try { applyProxySettings(db.settings.proxy_settings); } catch (err) { console.error('[server] proxy settings apply failed:', err.message); }
 if (Number(db.settings.worker_concurrency) >= 1) setConcurrency(db.settings.worker_concurrency);
 if (db.settings.browser_light === false) config.browserLight = false;
 if (db.settings.browser_fast === false) config.browserFast = false;

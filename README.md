@@ -92,7 +92,8 @@ The smoke test spawns its own server on port `7899` with a throwaway `DATA_DIR`.
 3. In **Settings → Variables and secrets**, add secrets:
    - `ADMIN_USERNAME`, `ADMIN_PASSWORD` (required before first boot)
    - `PROXY_ENABLED` (`true` by default; set `false` to run direct while keeping the proxy credentials saved)
-   - `SCRAPEOPS_API_KEY` (residential proxy aggregator) **or** `DECODO_USERNAME` + `DECODO_PASSWORD`
+   - `PROXYMA_API_KEY` (Proxyma rotating residential, free 500 MB) **or** `SCRAPEOPS_API_KEY` (residential aggregator) **or** `DECODO_USERNAME` + `DECODO_PASSWORD` — or save the provider + keys in **Admin → Settings** (stored in the panel DB, overrides env, no restart)
+   - `PROXYMA_HOST` (default `proxy.proxyma.io`, gateway ports `PROXYMA_PORT_START`–`PROXYMA_PORT_END`, default `10000`–`10999`)
    - `SCRAPEOPS_COUNTRY` / `DECODO_COUNTRY` (default `in`), `*_SESSION_MINUTES` (default `10`)
    - `TWOCAPTCHA_API_KEY` (optional)
    - `WORKER_CONCURRENCY` (default `2`), `MAX_QUANTITY` (default `100`)
@@ -133,7 +134,8 @@ docker run -p 7860:7860 -e ADMIN_PASSWORD=secret -e DECODO_USERNAME=... -e DECOD
 | `MAX_QUANTITY` | `100` | Max quantity per order (1–200) |
 | `HEADLESS` | `true` | Browser worker visibility |
 | `PROXY_ENABLED` | `true` | Set `false` to bypass proxies and connect directly without deleting credentials |
-| `PROXY_PROVIDER` | `auto` | `auto` (Decodo > ScrapeOps > free list), `decodo`, `scrapeops`, `list` (free public datacenter proxies), `hybrid` (free datacenter IP first → paid residential fallback) or `none` |
+| `PROXY_PROVIDER` | `auto` | `auto` (Decodo > Proxyma > ScrapeOps > free list), `proxyma`, `decodo`, `scrapeops`, `list` (free public datacenter proxies), `hybrid` (free datacenter IP first → paid residential fallback) or `none`. Can be overridden live in Admin → Settings |
+| `PROXYMA_API_KEY` | — | Proxyma API key (cabinet → Profile → API key). Credentials + gateway port are fetched once from `api.proxyma.io` and each signup gets its own port (10000–10999) / rotating residential IP. `PROXYMA_HOST`, `PROXYMA_PORT_START`, `PROXYMA_PORT_END` override the gateway |
 | `FREE_PROXY_LIST_URL` | built-in public lists | Comma/space separated list URLs (`ip:port` or `http://ip:port` lines) for the free datacenter pool |
 | `FREE_PROXY_LIST` | — | Inline `ip:port,ip:port` list |
 | `FREE_PROXY_COUNTRY` | empty (any) | Two-letter country filter for the free pool (e.g. `IN`) |
@@ -166,7 +168,7 @@ lib/
   auth.js                  cookie sessions, requireAuth/requireAdmin
   wallet.js                adjustBalance + transactions ledger
   queue.js                 order queue, billing/refunds, recover on boot
-  proxy.js                 residential proxy builder/summary (ScrapeOps / Decodo / free list)
+  proxy.js                 residential proxy builder/summary (Proxyma / ScrapeOps / Decodo / free list)
   proxyPool.js             free datacenter proxy pool: fetch lists, health-check, rotate, refill
   dbBackend.js             optional remote DB persistence (Supabase/Neon/Postgres via pg, or Supabase REST)
   human.js                 random phone/password/hex, sleep/rand helpers

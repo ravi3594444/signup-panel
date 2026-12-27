@@ -539,16 +539,32 @@
               <label class="check"><input id="stBrowserLight" type="checkbox"> Light browser mode — skip images, fonts &amp; media (saves mobile data, captcha images still load)</label>
               <label class="check"><input id="stBrowserFast" type="checkbox"> Fast browser mode — shorter typing/click/settle delays (about 2× faster browser signups)</label>
               <label class="check"><input id="stBrowserCache" type="checkbox"> Cache browser assets (JS/CSS) — each signup still uses a fresh IP, but the big site bundle is loaded once and replayed from disk (saves proxy data)</label>
+              <div class="field">
+                <label for="stProxyProvider">Proxy provider <span class="opt">(keys saved here override .env; no restart needed)</span></label>
+                <select id="stProxyProvider">
+                  <option value="auto">Auto (Decodo → Proxyma → ScrapeOps → free list)</option>
+                  <option value="proxyma">Proxyma (free 500 MB plan — rotating residential IPs)</option>
+                  <option value="scrapeops">ScrapeOps (residential)</option>
+                  <option value="decodo">Decodo (residential)</option>
+                  <option value="hybrid">Hybrid — free datacenter IP first, then paid residential</option>
+                  <option value="list">Free datacenter pool only</option>
+                  <option value="none">None — direct connections (no proxy)</option>
+                </select>
+              </div>
+              <div class="field"><label for="stProxymaKey">Proxyma API key <span class="opt" id="stProxymaKeyState">(not set)</span></label><input id="stProxymaKey" type="password" autocomplete="off" placeholder="Paste Proxyma API key — leave blank to keep saved key"></div>
+              <div class="field"><label for="stScrapeopsKey">ScrapeOps API key <span class="opt" id="stScrapeopsKeyState">(not set)</span></label><input id="stScrapeopsKey" type="password" autocomplete="off" placeholder="Paste ScrapeOps key — leave blank to keep saved key"></div>
+              <div class="field"><label for="stDecodoUser">Decodo username <span class="opt" id="stDecodoState">(not set)</span></label><input id="stDecodoUser" type="text" autocomplete="off" placeholder="Decodo username — leave blank to keep"></div>
+              <div class="field"><label for="stDecodoPass">Decodo password</label><input id="stDecodoPass" type="password" autocomplete="off" placeholder="Decodo password — leave blank to keep"></div>
               <label class="check"><input id="stRegOpen" type="checkbox"> New user registrations open</label>
               <div id="stError" class="form-error hidden"></div>
               <button type="submit" class="btn primary" style="margin-top:16px">Save settings</button>
             </form>
           </div>
           <div class="card">
-            <div class="card-head"><h3>Integrations</h3><span class="sub">configured via env vars</span></div>
+            <div class="card-head"><h3>Integrations</h3><span class="sub">env vars + admin overrides</span></div>
             <div class="summary-rows" id="integrationsList"></div>
             <div style="margin-top:12px"><button type="button" class="btn ghost sm" id="testProxyBtn">Test residential proxy</button> <span id="testProxyResult" class="sub"></span></div>
-            <div class="hint" style="margin-top:14px">Secrets are read from environment variables on boot — set them in your Hugging Face Space settings (or <code>.env</code> locally): <code>SCRAPEOPS_API_KEY</code> (or <code>DECODO_USERNAME</code>, <code>DECODO_PASSWORD</code>), <code>PROXY_ENABLED</code>, <code>TWOCAPTCHA_API_KEY</code>, <code>ADMIN_USERNAME</code>, <code>ADMIN_PASSWORD</code>.</div>
+            <div class="hint" style="margin-top:14px">Proxy provider &amp; keys can be saved right here (they override env vars and are stored in the panel settings DB). Env fallbacks: <code>PROXYMA_API_KEY</code>, <code>SCRAPEOPS_API_KEY</code>, <code>DECODO_USERNAME</code>/<code>DECODO_PASSWORD</code>, <code>PROXY_ENABLED</code>, <code>TWOCAPTCHA_API_KEY</code>, <code>ADMIN_USERNAME</code>, <code>ADMIN_PASSWORD</code>.</div>
           </div>
         </div>
         <div class="card">
